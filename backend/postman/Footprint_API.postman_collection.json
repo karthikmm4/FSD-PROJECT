@@ -1,0 +1,267 @@
+{
+  "info": {
+    "name": "FOOTPRINT – Karnataka Travel Planner API",
+    "_postman_id": "a7c1c1e0-4d30-4e4b-9e65-footprint-api",
+    "description": "Complete Postman collection for testing Authentication, Destinations, Hidden Gems, Smart Trip Planner, Budget Calculator, and Saved Trips CRUD.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000/api" },
+    { "key": "token", "value": "" },
+    { "key": "tripId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Health Check",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/health"
+      }
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Register User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res.token) pm.collectionVariables.set('token', res.token);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Asha Rao\",\n  \"email\": \"asha@example.com\",\n  \"password\": \"Password123\",\n  \"confirmPassword\": \"Password123\"\n}"
+            },
+            "url": "{{baseUrl}}/auth/register"
+          }
+        },
+        {
+          "name": "Login User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res.token) pm.collectionVariables.set('token', res.token);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"asha@example.com\",\n  \"password\": \"Password123\",\n  \"rememberMe\": true\n}"
+            },
+            "url": "{{baseUrl}}/auth/login"
+          }
+        },
+        {
+          "name": "Get Current User (/me)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/auth/me"
+          }
+        },
+        {
+          "name": "Forgot Password",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"asha@example.com\"\n}"
+            },
+            "url": "{{baseUrl}}/auth/forgot-password"
+          }
+        },
+        {
+          "name": "Reset Password",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"PASTE_RESET_TOKEN_HERE\",\n  \"password\": \"NewPassword123\",\n  \"confirmPassword\": \"NewPassword123\"\n}"
+            },
+            "url": "{{baseUrl}}/auth/reset-password"
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/auth/logout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Destinations",
+      "item": [
+        {
+          "name": "Get All Destinations",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/destinations"
+          }
+        },
+        {
+          "name": "Filter by Region & Category",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/destinations?region=Coastal&category=beach"
+          }
+        },
+        {
+          "name": "Search Destinations",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/destinations/search?q=falls"
+          }
+        },
+        {
+          "name": "Get Destination by Name or ID",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/destinations/Coorg"
+          }
+        },
+        {
+          "name": "Get Hidden Gems by Destination",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/destinations/Coorg/hidden-gems?interests=Nature and waterfalls,Photography"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Trip Planner & Budget",
+      "item": [
+        {
+          "name": "Generate Travel Plan",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"startingLocation\": \"Bengaluru\",\n  \"destination\": \"Coorg\",\n  \"numberOfDays\": 3,\n  \"numberOfTravellers\": 2,\n  \"totalBudget\": 20000,\n  \"transportationMode\": \"Own car\",\n  \"interests\": [\"Nature and waterfalls\", \"Adventure\"]\n}"
+            },
+            "url": "{{baseUrl}}/planner/generate"
+          }
+        },
+        {
+          "name": "Regenerate Travel Plan",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"startingLocation\": \"Bengaluru\",\n  \"destination\": \"Coorg\",\n  \"numberOfDays\": 3,\n  \"numberOfTravellers\": 2,\n  \"totalBudget\": 35000,\n  \"transportationMode\": \"Taxi / cab\",\n  \"interests\": [\"Nature and waterfalls\", \"Photography\"],\n  \"travelStyle\": \"Premium\"\n}"
+            },
+            "url": "{{baseUrl}}/planner/regenerate"
+          }
+        },
+        {
+          "name": "Calculate Budget",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"startingLocation\": \"Bengaluru\",\n  \"destination\": \"Gokarna\",\n  \"numberOfDays\": 3,\n  \"numberOfTravellers\": 2,\n  \"totalBudget\": 15000,\n  \"transportationMode\": \"Bus\"\n}"
+            },
+            "url": "{{baseUrl}}/budget/calculate"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Saved Trips (Protected)",
+      "item": [
+        {
+          "name": "Save Trip",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res.trip && res.trip._id) pm.collectionVariables.set('tripId', res.trip._id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"startingLocation\": \"Bengaluru\",\n  \"destination\": \"Coorg\",\n  \"numberOfDays\": 3,\n  \"numberOfTravellers\": 2,\n  \"totalBudget\": 20000,\n  \"transportationMode\": \"Own car\",\n  \"interests\": [\"Nature and waterfalls\", \"Adventure\"]\n}"
+            },
+            "url": "{{baseUrl}}/trips"
+          }
+        },
+        {
+          "name": "Get My Saved Trips",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/trips"
+          }
+        },
+        {
+          "name": "Get Single Saved Trip",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/trips/{{tripId}}"
+          }
+        },
+        {
+          "name": "Update Saved Trip",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"numberOfDays\": 4,\n  \"totalBudget\": 26000,\n  \"transportationMode\": \"Train\"\n}"
+            },
+            "url": "{{baseUrl}}/trips/{{tripId}}"
+          }
+        },
+        {
+          "name": "Delete Saved Trip",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/trips/{{tripId}}"
+          }
+        }
+      ]
+    }
+  ]
+}
