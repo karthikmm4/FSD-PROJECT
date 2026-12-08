@@ -1,5 +1,5 @@
 const $=s=>document.querySelector(s),INR=n=>'₹'+Math.round(n).toLocaleString('en-IN');
-const API_BASE=window.FOOTPRINT_API_URL||(location.port==='5000'?'/api':'http://localhost:5000/api');
+const API_BASE=window.FOOTPRINT_API_URL||(location.port==='5000'?'/api':'https://fsd-project-talg.onrender.com/api');
 const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){toast('Storage unavailable in this browser')}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
 function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',2600)}
 const hues={Coastal:['#4aa3b8','#1d6e82'],Malnad:['#4f9d6f','#123D32'],North:['#c9975a','#8a5a2b'],South:['#8bb06a','#3d6b3a']};
