@@ -33,15 +33,13 @@ const FILTERS=[['all','All'],['beach','Beaches'],['mountain','Mountains'],['wate
 const INTERESTS=['Nature and waterfalls','Adventure','Historical places','Beaches','Trekking','Wildlife','Food and culture','Photography','Relaxation'];
 const MODE={'Own car':[9,'Own car / self-drive'],'Taxi / cab':[16,'Taxi / cab'],'Bus':[2.2,'KSRTC / private bus'],'Train':[1.5,'Train + local transport'],'Bike / two-wheeler':[3,'Bike / two-wheeler']};
 const g=n=>D.find(d=>d.name.toLowerCase()===String(n||'').trim().toLowerCase());
-const bg=d=>{
- const h=hues[d?.region]||hues.Malnad;
- const grad=`linear-gradient(135deg,${h[0]},${h[1]})`;
- const img=d?.image;
- if(img&&img!=='assets/mountains.jpg'){
-  return `linear-gradient(180deg,rgba(0,0,0,.05) 35%,rgba(0,0,0,.68)),url("${img.replace(/"/g,'')}") center/cover no-repeat,${grad}`;
- }
- return `linear-gradient(180deg,transparent 40%,rgba(0,0,0,.35)),${grad}`;
-};
+const bg=d=>{const h=hues[d?.region]||hues.Malnad;return `linear-gradient(135deg,${h[0]},${h[1]})`};
+function cardImg(d,contentHtml='',extraStyle=''){
+ const img=d?.image&&d.image!=='assets/mountains.jpg'?d.image:'';
+ const safeSrc=img.replace(/"/g,'&quot;');
+ const safeAlt=String(d?.name||'Karnataka destination').replace(/"/g,'&quot;');
+ return `<div class="img" style="${extraStyle}background:${bg(d)}">${img?`<img class="card-photo" src="${safeSrc}" alt="${safeAlt}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`:''}${contentHtml?`<span>${contentHtml}</span>`:''}</div>`;
+}
 
 /* HTTP helper */
 function getToken(){
@@ -400,7 +398,7 @@ async function renderDest(){
  if(!dg)return;
  try{
   const L=await Destinations.search({q,category:f});
-  dg.innerHTML=L.length?L.map(d=>`<div class="card"><div class="img" style="background:${bg(d)}">${d.name}</div><div class="b"><span class="tag">${d.district?d.district+' District · ':''}${d.region} Karnataka · Best: ${d.best} · ~${INR(d.bpd)}/person/day</span><p>${d.desc}</p><p class="tag"><b>Popular:</b> ${d.attr.slice(0,3).join(', ')}</p><p class="tag"><span class="badge">Hidden Gem</span> ${d.gems.slice(0,2).join(', ')}</p><a class="btn sm" href="#plan?${encodeURIComponent(d.name)}" data-plan="${d.name}">Explore & plan</a></div></div>`).join(''):`<div class="empty" style="grid-column:1/-1"><h3>No destinations found</h3>Try a different search or filter.</div>`;
+  dg.innerHTML=L.length?L.map(d=>`<div class="card">${cardImg(d,d.name)}<div class="b"><span class="tag">${d.district?d.district+' District · ':''}${d.region} Karnataka · Best: ${d.best} · ~${INR(d.bpd)}/person/day</span><p>${d.desc}</p><p class="tag"><b>Popular:</b> ${d.attr.slice(0,3).join(', ')}</p><p class="tag"><span class="badge">Hidden Gem</span> ${d.gems.slice(0,2).join(', ')}</p><a class="btn sm" href="#plan?${encodeURIComponent(d.name)}" data-plan="${d.name}">Explore & plan</a></div></div>`).join(''):`<div class="empty" style="grid-column:1/-1"><h3>No destinations found</h3>Try a different search or filter.</div>`;
  }catch(err){
   dg.innerHTML=`<div class="empty" style="grid-column:1/-1"><h3>Unable to load destinations</h3><p>${err.message}</p></div>`;
  }
@@ -609,10 +607,10 @@ V.plan_result=p=>{
   const gemDesc=x.description||`Less-visited spot near ${gemDest.name}. Check access rules and respect restricted areas.`;
   const coords=(typeof x.latitude==='number'&&typeof x.longitude==='number')?`<div class="tag">Coords (approx): ${x.latitude}, ${x.longitude}</div>`:'';
   const permit=x.requiresPermission?`<div class="note" style="margin:6px 0 0"><b>Permission / guide:</b> ${x.accessNote||'Prior permission or local guide required.'}</div>`:'';
-  return `<div class="card" style="border-color:var(--gold)"><div class="img" style="height:90px;background:${bg(gemDest)}"><span class="badge">${x.destinationName||'Hidden Gem'}</span></div><div class="b"><b>${gemName}</b><p class="tag">${gemDesc}</p>${coords}${permit}</div></div>`;
+  return `<div class="card" style="border-color:var(--gold)">${cardImg(gemDest,`<span class="badge">${x.destinationName||'Hidden Gem'}</span>`,'height:90px;')}<div class="b"><b>${gemName}</b><p class="tag">${gemDesc}</p>${coords}${permit}</div></div>`;
  }).join('')}</div>
  <h3 style="margin-top:30px">Restaurants & cafés closest to route ${hasRealFood?'(Geoapify Places)':'(estimates)'}</h3><div class="grid g4">${eat.map(e=>`<div class="card"><div class="b"><b>${e.name}</b><p class="tag">${e.address||e.cuisine} ${typeof e.distanceFromRouteKm==='number'?`· <b>${e.distanceFromRouteKm} km off route</b>`:''}<br>Signature: ${dish}<br>${e.ratingNote||'Rating: not verified'}</p>${(e.mapUrl||e.googleMapsUrl)?`<a class="btn sm ghost" style="color:var(--e)" href="${e.mapUrl||e.googleMapsUrl}" target="_blank" rel="noopener">View on Map ↗</a>`:''}</div></div>`).join('')}</div>
- <h3 style="margin-top:30px">Hotels & stays along route / destination (${p.tier}) ${hasRealStay?'(Geoapify Places)':'(estimates)'}</h3><div class="grid g4">${hot.map(h=>`<div class="card"><div class="img" style="height:90px;background:${bg(d)}"></div><div class="b"><b>${h.name}</b><p class="tag">~${INR(h.estimatedNightlyRate)}/night (est.) ${typeof h.distanceFromRouteKm==='number'?`· <b>${h.distanceFromRouteKm} km off route</b>`:''}<br>${h.address||h.amenities||''}<br>${h.ratingNote||'Rating: not verified'}</p>${(h.mapUrl||h.googleMapsUrl)?`<a class="btn sm ghost" style="color:var(--e)" href="${h.mapUrl||h.googleMapsUrl}" target="_blank" rel="noopener">View on Map ↗</a>`:''}</div></div>`).join('')}</div>
+ <h3 style="margin-top:30px">Hotels & stays along route / destination (${p.tier}) ${hasRealStay?'(Geoapify Places)':'(estimates)'}</h3><div class="grid g4">${hot.map(h=>`<div class="card">${cardImg(d,'','height:90px;')}<div class="b"><b>${h.name}</b><p class="tag">~${INR(h.estimatedNightlyRate)}/night (est.) ${typeof h.distanceFromRouteKm==='number'?`· <b>${h.distanceFromRouteKm} km off route</b>`:''}<br>${h.address||h.amenities||''}<br>${h.ratingNote||'Rating: not verified'}</p>${(h.mapUrl||h.googleMapsUrl)?`<a class="btn sm ghost" style="color:var(--e)" href="${h.mapUrl||h.googleMapsUrl}" target="_blank" rel="noopener">View on Map ↗</a>`:''}</div></div>`).join('')}</div>
  <h3 style="margin-top:30px">Responsible travel</h3><div class="note">${p.responsibleTravel||'Carry your waste back, avoid plastics, stay on marked trails, honour temple and village customs, and never enter forest or restricted zones without permission.'}</div></div>`;
 };
 
@@ -635,7 +633,7 @@ async function renderTrips(){
  try{
   const T=await Trips.all();
   window.__savedTrips=T;
-  box.innerHTML=T.length?`<div class="grid g4">${T.map(t=>{const td=g(t.destinations?.[0]||t.dest)||t.destinationDetails;return `<div class="card"><div class="img" style="background:${bg(td)}">${t.dest}</div><div class="b"><b>${t.form.days} days · ${t.form.travellers} travellers</b><p class="tag">From ${t.start} · est. ${INR(t.total)}<br>Saved ${new Date(t.created).toLocaleDateString('en-IN')}</p><div class="tabs"><button class="btn sm" data-open="${t.id}">Open</button><button class="btn sm ghost" style="color:var(--e)" data-edit="${t.id}">Edit</button><button class="btn sm ghost" style="color:#c0392b" data-del="${t.id}">Delete</button></div></div></div>`}).join('')}</div>`:`<div class="empty"><h3>No saved trips yet</h3><p>Generate a plan and press “Save this trip”.</p><a class="btn" href="#plan">Plan a trip</a></div>`;
+  box.innerHTML=T.length?`<div class="grid g4">${T.map(t=>{const td=g(t.destinations?.[0]||t.dest)||t.destinationDetails;return `<div class="card">${cardImg(td,t.dest)}<div class="b"><b>${t.form.days} days · ${t.form.travellers} travellers</b><p class="tag">From ${t.start} · est. ${INR(t.total)}<br>Saved ${new Date(t.created).toLocaleDateString('en-IN')}</p><div class="tabs"><button class="btn sm" data-open="${t.id}">Open</button><button class="btn sm ghost" style="color:var(--e)" data-edit="${t.id}">Edit</button><button class="btn sm ghost" style="color:#c0392b" data-del="${t.id}">Delete</button></div></div></div>`}).join('')}</div>`:`<div class="empty"><h3>No saved trips yet</h3><p>Generate a plan and press “Save this trip”.</p><a class="btn" href="#plan">Plan a trip</a></div>`;
  }catch(err){
   box.innerHTML=`<div class="empty"><h3>Could not load saved trips</h3><p>${err.message}</p></div>`;
  }
