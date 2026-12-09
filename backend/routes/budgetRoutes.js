@@ -1,9 +1,11 @@
 const express = require('express');
 const { body } = require('express-validator');
 const { calculateTripBudget } = require('../controllers/budgetController');
+const { protect } = require('../middleware/authMiddleware');
 const { handleValidationErrors } = require('../middleware/validateMiddleware');
 
 const router = express.Router();
+router.use(protect);
 const ALLOWED_MODES = ['Own car', 'Taxi / cab', 'Bus', 'Train', 'Bike / two-wheeler'];
 
 router.post(

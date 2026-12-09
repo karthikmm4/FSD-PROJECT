@@ -1,9 +1,12 @@
 const express = require('express');
 const { body } = require('express-validator');
 const { generatePlan, regeneratePlan } = require('../controllers/plannerController');
+const { protect } = require('../middleware/authMiddleware');
 const { handleValidationErrors } = require('../middleware/validateMiddleware');
 
 const router = express.Router();
+
+router.use(protect);
 
 const ALLOWED_MODES = ['Own car', 'Taxi / cab', 'Bus', 'Train', 'Bike / two-wheeler'];
 

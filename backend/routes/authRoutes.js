@@ -6,7 +6,8 @@ const {
   logout,
   getMe,
   forgotPassword,
-  resetPassword
+  resetPassword,
+  googleVerify
 } = require('../controllers/authController');
 const { protect } = require('../middleware/authMiddleware');
 const { authLimiter } = require('../middleware/rateLimitMiddleware');
@@ -56,6 +57,16 @@ router.post(
 router.post('/logout', logout);
 
 router.get('/me', protect, getMe);
+
+router.post(
+  '/google-verify',
+  authLimiter,
+  [
+    body('credential').trim().notEmpty().withMessage('Google ID token is required.'),
+    handleValidationErrors
+  ],
+  googleVerify
+);
 
 router.post(
   '/forgot-password',

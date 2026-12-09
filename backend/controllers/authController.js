@@ -4,6 +4,7 @@ const User = require('../models/User');
 const PasswordReset = require('../models/PasswordReset');
 const { revokeToken } = require('../middleware/authMiddleware');
 const { sendPasswordResetEmail } = require('../services/emailService');
+const { verifyGoogleIdToken } = require('../services/googleAuthService');
 
 function signToken(userId, expiresInOverride) {
   return jwt.sign({ id: userId }, process.env.JWT_SECRET, {
@@ -16,6 +17,9 @@ function formatUser(user) {
     id: user._id,
     fullName: user.fullName,
     email: user.email,
+    role: user.role || 'user',
+    isVerified: Boolean(user.isVerified),
+    authProvider: user.authProvider || 'local',
     createdAt: user.createdAt,
     updatedAt: user.updatedAt
   };
@@ -37,7 +41,8 @@ async function register(req, res, next) {
     const user = await User.create({
       fullName: String(fullName).trim(),
       email: normalizedEmail,
-      password
+      password,
+      role: 'user'
     });
 
     const token = signToken(user._id);
@@ -198,11 +203,100 @@ async function resetPassword(req, res, next) {
   }
 }
 
+async function googleVerify(req, res, next) {
+  try {
+    const { credential } = req.body;
+    if (!credential) {
+      return res.status(400).json({
+        success: false,
+        message: 'Google credential token is required.'
+      });
+    }
+
+    let googleProfile;
+    try {
+      googleProfile = await verifyGoogleIdToken(credential);
+    } catch (verifyErr) {
+      return res.status(verifyErr.statusCode || 401).json({
+        success: false,
+        message: verifyErr.message || 'Invalid or expired Google ID token.'
+      });
+    }
+
+    const authHeader = req.headers.authorization || '';
+    const existingJwt = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+
+    if (existingJwt && process.env.JWT_SECRET) {
+      try {
+        const decoded = jwt.verify(existingJwt, process.env.JWT_SECRET);
+        const loggedUser = await User.findById(decoded.id);
+        if (loggedUser) {
+          if (loggedUser.email !== googleProfile.email) {
+            return res.status(400).json({
+              success: false,
+              message: `Google email (${googleProfile.email}) does not match your account email (${loggedUser.email}).`
+            });
+          }
+          loggedUser.isVerified = true;
+          loggedUser.googleId = googleProfile.googleId;
+          loggedUser.verifiedAt = loggedUser.verifiedAt || new Date();
+          await loggedUser.save();
+
+          return res.status(200).json({
+            success: true,
+            message: 'Email verified with Google.',
+            token: existingJwt,
+            user: formatUser(loggedUser)
+          });
+        }
+      } catch (_ignored) {
+        // Proceed with standard Google sign-in/verification if existing JWT was expired
+      }
+    }
+
+    let user = await User.findOne({ email: googleProfile.email });
+    let message = 'Signed in and verified with Google.';
+
+    if (user) {
+      user.isVerified = true;
+      user.googleId = googleProfile.googleId;
+      user.verifiedAt = user.verifiedAt || new Date();
+      if (!user.fullName && googleProfile.fullName) {
+        user.fullName = googleProfile.fullName;
+      }
+      await user.save();
+    } else {
+      user = await User.create({
+        fullName: googleProfile.fullName,
+        email: googleProfile.email,
+        authProvider: 'google',
+        googleId: googleProfile.googleId,
+        isVerified: true,
+        verifiedAt: new Date(),
+        role: 'user'
+      });
+      message = 'Account created and verified with Google.';
+    }
+
+    const token = signToken(user._id);
+
+    return res.status(200).json({
+      success: true,
+      message,
+      token,
+      user: formatUser(user)
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
   register,
   login,
   logout,
   getMe,
   forgotPassword,
-  resetPassword
+  resetPassword,
+  googleVerify
 };

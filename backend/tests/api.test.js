@@ -14,6 +14,8 @@ const Destination = require('../models/Destination');
 const User = require('../models/User');
 const PasswordReset = require('../models/PasswordReset');
 const destinationsData = require('../scripts/destinationsData');
+const { ensureAdminAccount, DEFAULT_ADMIN_EMAIL, DEFAULT_ADMIN_PASSWORD } = require('../scripts/seedAdmin');
+const { setGoogleVerifierForTest } = require('../services/googleAuthService');
 
 let mongoServer;
 let userAToken;
@@ -25,6 +27,7 @@ describe('FOOTPRINT Full Backend API Test Suite', () => {
     mongoServer = await MongoMemoryServer.create();
     await mongoose.connect(mongoServer.getUri());
     await Destination.insertMany(destinationsData);
+    await ensureAdminAccount();
   });
 
   after(async () => {
@@ -176,6 +179,61 @@ describe('FOOTPRINT Full Backend API Test Suite', () => {
         .set('Authorization', `Bearer ${tempToken}`);
       assert.equal(afterRes.status, 401);
     });
+
+    it('verifies Google OAuth 2.0 ID tokens and marks users as verified in MongoDB', async () => {
+      const cfgRes = await request(app).get('/api/config/auth');
+      assert.equal(cfgRes.status, 200);
+      assert.equal(typeof cfgRes.body.googleAuth.enabled, 'boolean');
+
+      // 1. Reject invalid token
+      setGoogleVerifierForTest(async () => {
+        const err = new Error('Invalid Google ID token');
+        err.statusCode = 401;
+        throw err;
+      });
+      const badRes = await request(app)
+        .post('/api/auth/google-verify')
+        .send({ credential: 'bad_token' });
+      assert.equal(badRes.status, 401);
+
+      // 2. Verify a brand-new Google user (auto-creates verified user)
+      setGoogleVerifierForTest(async (token) => {
+        assert.equal(token, 'valid_new_google_token');
+        return {
+          googleId: 'google-sub-999',
+          email: 'googletraveller@gmail.com',
+          fullName: 'Google Traveller',
+          emailVerified: true
+        };
+      });
+      const newGoogleRes = await request(app)
+        .post('/api/auth/google-verify')
+        .send({ credential: 'valid_new_google_token' });
+      assert.equal(newGoogleRes.status, 200);
+      assert.equal(newGoogleRes.body.user.isVerified, true);
+      assert.equal(newGoogleRes.body.user.authProvider, 'google');
+      assert.ok(newGoogleRes.body.token);
+
+      // 3. Verify an existing local user (asha@example.com) and mark isVerified=true in DB
+      setGoogleVerifierForTest(async () => ({
+        googleId: 'google-sub-asha',
+        email: 'asha@example.com',
+        fullName: 'Asha Rao',
+        emailVerified: true
+      }));
+      const verifyLocalRes = await request(app)
+        .post('/api/auth/google-verify')
+        .set('Authorization', `Bearer ${userAToken}`)
+        .send({ credential: 'valid_asha_google_token' });
+      assert.equal(verifyLocalRes.status, 200);
+      assert.equal(verifyLocalRes.body.user.isVerified, true);
+
+      const dbAsha = await User.findOne({ email: 'asha@example.com' });
+      assert.equal(dbAsha.isVerified, true);
+      assert.equal(dbAsha.googleId, 'google-sub-asha');
+
+      setGoogleVerifierForTest(null);
+    });
   });
 
   describe('2. Destinations & Hidden Gem Discovery', () => {
@@ -247,9 +305,34 @@ describe('FOOTPRINT Full Backend API Test Suite', () => {
   });
 
   describe('3. Smart Trip Planner & Budget Calculation', () => {
+    it('blocks unauthenticated trip planning and budget calculation with 401', async () => {
+      const noAuthPlan = await request(app)
+        .post('/api/planner/generate')
+        .send({
+          startingLocation: 'Bengaluru',
+          destination: 'Coorg',
+          numberOfDays: 3,
+          numberOfTravellers: 2,
+          totalBudget: 20000,
+          transportationMode: 'Own car'
+        });
+      assert.equal(noAuthPlan.status, 401);
+
+      const noAuthBudget = await request(app)
+        .post('/api/budget/calculate')
+        .send({
+          numberOfDays: 3,
+          numberOfTravellers: 2,
+          totalBudget: 20000,
+          transportationMode: 'Own car'
+        });
+      assert.equal(noAuthBudget.status, 401);
+    });
+
     it('generates a complete day-wise trip plan for Coorg', async () => {
       const res = await request(app)
         .post('/api/planner/generate')
+        .set('Authorization', `Bearer ${userAToken}`)
         .send({
           startingLocation: 'Bengaluru',
           destination: 'Coorg',
@@ -399,6 +482,7 @@ describe('FOOTPRINT Full Backend API Test Suite', () => {
       try {
         const res = await request(app)
           .post('/api/planner/generate')
+          .set('Authorization', `Bearer ${userAToken}`)
           .send({
             startingLocation: 'Bengaluru',
             destination: 'Ooty',
@@ -438,9 +522,34 @@ describe('FOOTPRINT Full Backend API Test Suite', () => {
       }
     });
 
-    it('supports planning up to 3 destinations, rejects 4+, and warns on tight 1-2 day schedules', async () => {
+    it('supports planning up to 3 destinations without mixing them on the same day, rejects 4+, and warns on tight 1-2 day schedules', async () => {
       const multiRes = await request(app)
         .post('/api/planner/generate')
+        .set('Authorization', `Bearer ${userAToken}`)
+        .send({
+          startingLocation: 'Bengaluru',
+          destinations: ['Coorg', 'Chikmagalur', 'Sakleshpur'],
+          numberOfDays: 3,
+          numberOfTravellers: 2,
+          totalBudget: 25000,
+          transportationMode: 'Own car',
+          interests: ['Nature and waterfalls']
+        });
+
+      assert.equal(multiRes.status, 200);
+      assert.deepEqual(multiRes.body.plan.destinations, ['Coorg', 'Chikmagalur', 'Sakleshpur']);
+      assert.equal(multiRes.body.plan.itinerary.length, 3);
+      assert.equal(multiRes.body.plan.itinerary[0].destination, 'Coorg');
+      assert.equal(multiRes.body.plan.itinerary[1].destination, 'Chikmagalur');
+      assert.equal(multiRes.body.plan.itinerary[2].destination, 'Sakleshpur');
+      for (const day of multiRes.body.plan.itinerary) {
+        const destsInDay = new Set(day.slots.map((s) => s.destName));
+        assert.equal(destsInDay.size, 1);
+      }
+
+      const tightRes = await request(app)
+        .post('/api/planner/generate')
+        .set('Authorization', `Bearer ${userAToken}`)
         .send({
           startingLocation: 'Bengaluru',
           destinations: ['Coorg', 'Chikmagalur', 'Sakleshpur'],
@@ -451,15 +560,14 @@ describe('FOOTPRINT Full Backend API Test Suite', () => {
           interests: ['Nature and waterfalls']
         });
 
-      assert.equal(multiRes.status, 200);
-      assert.deepEqual(multiRes.body.plan.destinations, ['Coorg', 'Chikmagalur', 'Sakleshpur']);
-      assert.equal(multiRes.body.plan.itinerary.length, 2);
-      assert.ok(multiRes.body.plan.travelTimeSummary.oneWayTravelText);
-      assert.ok(multiRes.body.plan.travelTimeSummary.roundTripTravelText);
-      assert.ok(multiRes.body.plan.travelTimeSummary.feasibilityWarning);
+      assert.equal(tightRes.status, 200);
+      assert.ok(tightRes.body.plan.travelTimeSummary.oneWayTravelText);
+      assert.ok(tightRes.body.plan.travelTimeSummary.roundTripTravelText);
+      assert.ok(tightRes.body.plan.travelTimeSummary.feasibilityWarning);
 
       const tooManyRes = await request(app)
         .post('/api/planner/generate')
+        .set('Authorization', `Bearer ${userAToken}`)
         .send({
           startingLocation: 'Bengaluru',
           destinations: ['Coorg', 'Chikmagalur', 'Sakleshpur', 'Hampi'],
@@ -475,6 +583,7 @@ describe('FOOTPRINT Full Backend API Test Suite', () => {
     it('calculates budget across transportation modes and regenerates with new style', async () => {
       const budgetRes = await request(app)
         .post('/api/budget/calculate')
+        .set('Authorization', `Bearer ${userAToken}`)
         .send({
           startingLocation: 'Bengaluru',
           destination: 'Gokarna',
@@ -492,6 +601,7 @@ describe('FOOTPRINT Full Backend API Test Suite', () => {
 
       const regenRes = await request(app)
         .post('/api/planner/regenerate')
+        .set('Authorization', `Bearer ${userAToken}`)
         .send({
           startingLocation: 'Bengaluru',
           destination: 'Gokarna',
@@ -589,6 +699,84 @@ describe('FOOTPRINT Full Backend API Test Suite', () => {
         .get('/api/trips')
         .set('Authorization', `Bearer ${userAToken}`);
       assert.equal(listAfter.body.count, 0);
+    });
+  });
+
+  describe('5. Admin Account, User Management & Custom Places', () => {
+    it('blocks regular users from admin endpoints and allows admin to add/delete users and custom places', async () => {
+      // Non-admin blocked with 403
+      const nonAdmin = await request(app)
+        .get('/api/admin/users')
+        .set('Authorization', `Bearer ${userAToken}`);
+      assert.equal(nonAdmin.status, 403);
+
+      // Admin login
+      const adminLogin = await request(app)
+        .post('/api/auth/login')
+        .send({
+          email: DEFAULT_ADMIN_EMAIL,
+          password: DEFAULT_ADMIN_PASSWORD
+        });
+      assert.equal(adminLogin.status, 200);
+      assert.equal(adminLogin.body.user.role, 'admin');
+      const adminToken = adminLogin.body.token;
+
+      // Admin creates a user
+      const createUserRes = await request(app)
+        .post('/api/admin/users')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          fullName: 'Managed User',
+          email: 'managed@example.com',
+          password: 'Password123',
+          role: 'user'
+        });
+      assert.equal(createUserRes.status, 201);
+      const managedUserId = createUserRes.body.user.id;
+
+      // Admin lists users
+      const listUsersRes = await request(app)
+        .get('/api/admin/users')
+        .set('Authorization', `Bearer ${adminToken}`);
+      assert.equal(listUsersRes.status, 200);
+      assert.ok(listUsersRes.body.users.some((u) => u.email === 'managed@example.com'));
+
+      // Admin deletes user
+      const delUserRes = await request(app)
+        .delete(`/api/admin/users/${managedUserId}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      assert.equal(delUserRes.status, 200);
+
+      // Admin adds custom place to Explore Karnataka
+      const addDestRes = await request(app)
+        .post('/api/admin/destinations')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          name: 'Hebbe Falls Ridge',
+          district: 'Chikkamagaluru',
+          region: 'Malnad',
+          tags: ['waterfall', 'mountain'],
+          bestSeason: 'Oct–Feb',
+          averageDailyBudget: 2300,
+          latitude: 13.54,
+          longitude: 75.72,
+          popularAttractions: ['Hebbe Falls', 'Z Point'],
+          hiddenGems: ['Shanti Falls'],
+          localFood: 'Malnad coffee'
+        });
+      assert.equal(addDestRes.status, 201);
+      assert.equal(addDestRes.body.destination.name, 'Hebbe Falls Ridge');
+
+      // Appears in public Explore Karnataka endpoint
+      const searchCustom = await request(app).get('/api/destinations/search?q=Hebbe');
+      assert.equal(searchCustom.status, 200);
+      assert.ok(searchCustom.body.destinations.some((d) => d.name === 'Hebbe Falls Ridge'));
+
+      // Cleanup custom destination
+      const delDestRes = await request(app)
+        .delete(`/api/admin/destinations/${addDestRes.body.destination._id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      assert.equal(delDestRes.status, 200);
     });
   });
 });

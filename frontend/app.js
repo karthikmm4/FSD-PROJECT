@@ -122,18 +122,99 @@ const Auth={
   try{await apiFetch('/auth/logout',{method:'POST'});}catch(_e){}
   clearSession();
  },
- async forgotPassword(email){
-  return apiFetch('/auth/forgot-password',{
+ async verifyWithGoogle(credential){
+  const data=await apiFetch('/auth/google-verify',{
    method:'POST',
-   body:JSON.stringify({email})
+   body:JSON.stringify({credential})
   });
- },
- async resetPassword(token,password,confirmPassword){
-  return apiFetch('/auth/reset-password',{
-   method:'POST',
-   body:JSON.stringify({token,password,confirmPassword})
-  });
+  setSession(data.token,data.user,true);
+  return data;
  }
+};
+
+const GoogleAuth={
+ _cfg:null,
+ _scriptPromise:null,
+ async loadConfig(){
+  if(this._cfg)return this._cfg;
+  try{
+   const data=await apiFetch('/config/auth');
+   this._cfg=data.googleAuth||{enabled:false,clientId:null};
+  }catch(_e){
+   this._cfg={enabled:false,clientId:null};
+  }
+  return this._cfg;
+ },
+ ensureScript(){
+  if(window.google&&window.google.accounts&&window.google.accounts.id)return Promise.resolve(true);
+  if(this._scriptPromise)return this._scriptPromise;
+  this._scriptPromise=new Promise(resolve=>{
+   const existing=document.querySelector('script[src*="accounts.google.com/gsi/client"]');
+   if(existing){
+    let tries=0;
+    const iv=setInterval(()=>{
+     if(window.google&&window.google.accounts&&window.google.accounts.id){clearInterval(iv);resolve(true)}
+     else if(++tries>25){clearInterval(iv);resolve(false)}
+    },120);
+    return;
+   }
+   const s=document.createElement('script');
+   s.src='https://accounts.google.com/gsi/client';
+   s.async=true;
+   s.defer=true;
+   s.onload=()=>resolve(Boolean(window.google&&window.google.accounts&&window.google.accounts.id));
+   s.onerror=()=>resolve(false);
+   document.head.appendChild(s);
+  });
+  return this._scriptPromise;
+ },
+ async handleCredential(credential){
+  try{
+   const res=await Auth.verifyWithGoogle(credential);
+   toast(res.message||'Verified with Google ✓');
+   if(location.hash==='#login'||location.hash==='#register'||!location.hash){
+    location.hash='home';
+   }else{
+    route();
+   }
+  }catch(err){
+   const ae=$('#ae');
+   if(ae)ae.textContent=err.message;
+   toast(err.message);
+  }
+ },
+ async mountButton(containerId,labelText='Verify with Google'){
+  const el=document.getElementById(containerId);
+  if(!el)return;
+  const cfg=await this.loadConfig();
+  const hasGsi=cfg.enabled&&cfg.clientId?await this.ensureScript():false;
+  if(cfg.enabled&&cfg.clientId&&hasGsi){
+   el.innerHTML='<div class="google-wrap"><div class="g-btn-host"></div></div>';
+   const host=el.querySelector('.g-btn-host');
+   window.google.accounts.id.initialize({
+    client_id:cfg.clientId,
+    callback:resp=>resp?.credential&&this.handleCredential(resp.credential)
+   });
+   window.google.accounts.id.renderButton(host,{
+    theme:'outline',
+    size:'large',
+    text:'continue_with',
+    width:280
+   });
+   return;
+  }
+  el.innerHTML=`<div class="google-wrap"><button type="button" class="btn sm google-btn" data-g-fallback="1"><svg width="16" height="16" viewBox="0 0 24 24"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.8-5H1.2v3.1C3.2 21.4 7.3 24 12 24z"/><path fill="#FBBC05" d="M5.2 14.3c-.2-.7-.4-1.5-.4-2.3s.2-1.6.4-2.3V6.6H1.2C.4 8.2 0 10.1 0 12s.4 3.8 1.2 5.4l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4C17.9 1.2 15.2 0 12 0 7.3 0 3.2 2.6 1.2 6.6l4 3.1c1-2.9 3.7-4.9 6.8-4.9z"/></svg>${labelText}</button></div>`;
+  const fb=el.querySelector('[data-g-fallback]');
+  if(fb)fb.onclick=()=>toast('Add GOOGLE_CLIENT_ID in backend/.env to enable Google OAuth 2.0 verification.');
+ }
+};
+
+const Admin={
+ users:()=>apiFetch('/admin/users'),
+ createUser:payload=>apiFetch('/admin/users',{method:'POST',body:JSON.stringify(payload)}),
+ deleteUser:id=>apiFetch(`/admin/users/${encodeURIComponent(id)}`,{method:'DELETE'}),
+ createDestination:payload=>apiFetch('/admin/destinations',{method:'POST',body:JSON.stringify(payload)}),
+ deleteDestination:id=>apiFetch(`/admin/destinations/${encodeURIComponent(id)}`,{method:'DELETE'})
 };
 
 function normalizePlan(p,existingId=null){
@@ -384,10 +465,16 @@ function bindPlanner(){
  };
 }
 
+function verifyBanner(){
+ const u=Auth.cur();
+ if(!u||u.isVerified)return '';
+ return `<div class="verify-bar"><span>⚠️ Your email (<b>${u.email}</b>) is not verified with Google yet.</span><div id="google-verify-inline"></div></div>`;
+}
+
 V.home=()=>`<section class="hero">
 <span class="badge">EXPLORE BEYOND THE ORDINARY</span><h1>Discover Karnataka Beyond the Map.</h1><p>Find hidden destinations, unforgettable experiences, and routes less travelled.</p>
 <a class="btn gold" href="#plan">Plan My Journey</a> <a class="btn ghost" href="#explore">Explore Karnataka</a>${plannerForm()}</section>
-<div class="wrap"><h2>Why Footprint?</h2><div class="grid g4">${[['Hidden Gem Finder','Lesser-known places beside every famous stop.'],['Route-based picks','Food and stays along your route, not random lists.'],['Budget-smart plans','Trips shaped to what you can actually spend.'],['Responsible travel','Tips for local culture, nature and restricted areas.']].map(([a,b])=>`<div class="card"><div class="b"><h3>${a}</h3><p class="muted">${b}</p></div></div>`).join('')}</div></div>`;
+<div class="wrap">${verifyBanner()}<h2>Why Footprint?</h2><div class="grid g4">${[['Hidden Gem Finder','Lesser-known places beside every famous stop.'],['Route-based picks','Food and stays along your route, not random lists.'],['Budget-smart plans','Trips shaped to what you can actually spend.'],['Responsible travel','Tips for local culture, nature and restricted areas.']].map(([a,b])=>`<div class="card"><div class="b"><h3>${a}</h3><p class="muted">${b}</p></div></div>`).join('')}</div></div>`;
 
 V.explore=()=>`<div class="wrap"><h2>Explore Karnataka</h2><input id="q" placeholder="Search destinations or any Karnataka district, e.g. Bidar, Coorg, falls…"><div class="chips" id="fl">${FILTERS.map(([v,l],i)=>`<button class="chip ${i?'':'on'}" data-v="${v}">${l}</button>`).join('')}</div><div class="grid g4" id="dg"><div class="empty" style="grid-column:1/-1">Loading Karnataka destinations…</div></div></div>`;
 
@@ -404,7 +491,7 @@ async function renderDest(){
  }
 }
 
-V.plan=()=>`<div class="wrap"><h2>Smart Trip Planner</h2><p class="muted">Tell us about your trip and we’ll build a day-wise route with hidden gems.</p>${plannerForm(window.__pre||{})}</div>`;
+V.plan=()=>`<div class="wrap">${verifyBanner()}<h2>Smart Trip Planner</h2><p class="muted">Tell us about your trip and we’ll build a day-wise route with hidden gems.</p>${plannerForm(window.__pre||{})}</div>`;
 V['plan-loading']=()=>`<div class="spin"></div><p class="empty">Planning your route…</p>`;
 
 function mkExtras(p){
@@ -599,7 +686,7 @@ V.plan_result=p=>{
  ${tts?.feasibilityWarning?`<div class="warn-box"><b>⚠️ Tight Schedule / Feasibility Warning:</b> ${tts.feasibilityWarning}</div>`:''}
  <div class="note">${p.distanceSource&&p.distanceSource.startsWith('geoapify')?'Road route and travel duration powered by Geoapify Routing API. Fares and room rates are estimates.':'All costs and distances are sample estimates, not live data. Verify before booking.'}</div>
  <div class="tabs"><button class="btn sm" id="sv">${p.id?'Update saved trip':'Save this trip'}</button><a class="btn sm ghost" href="#budget" style="color:var(--e)">Budget breakdown</a></div>
- <div class="two"><div><h3>Day-wise itinerary</h3>${p.days.map(x=>`<div class="day"><h3>Day ${x.day}</h3>${x.slots.map(s=>`<div class="slot"><b>${s.t}</b><div>${s.n} ${s.destName&&p.destinations?.length>1?`<span class="tag">(${s.destName})</span>`:''} ${s.kind==='gem'?'<span class="badge">Hidden Gem</span>':''}<div class="tag">~${s.km} km · ~${Math.round(s.km*2.2)} min · stay ${s.dur}</div></div></div>`).join('')}<p class="tag">🍽 ${x.food}</p></div>`).join('')}</div>
+ <div class="two"><div><h3>Day-wise itinerary</h3>${p.days.map(x=>`<div class="day"><h3>Day ${x.day}${x.destination?` · ${x.destination}`:''}</h3>${x.slots.map(s=>`<div class="slot"><b>${s.t}</b><div>${s.n} ${s.kind==='gem'?'<span class="badge">Hidden Gem</span>':''}<div class="tag">~${s.km} km · ~${Math.round(s.km*2.2)} min · stay ${s.dur}</div></div></div>`).join('')}<p class="tag">🍽 ${x.food}</p></div>`).join('')}</div>
  <div><h3>Route map</h3><div id="mapbox-wrap"><div class="mapbox"><div id="lmap"></div><div class="mapfoot"><div class="map-toggles"><label><input type="checkbox" id="tog-food" checked> 🍽 Restaurants/Cafés along route (${routeFoodCount})</label><label><input type="checkbox" id="tog-hotel"> 🏨 Hotels along route (${routeHotelCount}, optional)</label></div><a class="btn sm ghost" style="color:var(--e)" href="${Maps.externalUrl(p)}" target="_blank" rel="noopener">Open Route Map ↗</a></div></div></div></div></div>
  <h3>Hidden gems near ${p.dest}</h3><div class="grid g4">${gemList.map(x=>{
   const gemDest=g(x.destinationName)||d;
@@ -642,25 +729,152 @@ async function renderTrips(){
 function needLogin(){return `<div class="wrap"><div class="empty"><h3>Please log in</h3><p>Log in to save and view your journeys.</p><a class="btn" href="#login">Log in</a></div></div>`}
 V.about=()=>`<div class="wrap"><h2>About Footprint</h2><p style="font-size:19px;max-width:760px">Footprint was created to make travel more meaningful. We believe that every destination has stories beyond its famous attractions. Our mission is to help travellers discover hidden gems, explore local culture, travel responsibly, and make unforgettable memories.</p><div class="grid g4">${[['Our mission','Make every Karnataka journey richer than the guidebook.'],['Our vision','A travel companion that turns every trip into a footprint worth leaving.'],['Hidden-gem discovery','Quiet spots beside the famous ones.'],['Smart itinerary planning','Day-wise routes with less backtracking.'],['Budget-conscious travel','Plans that respect what you can spend.'],['Responsible tourism','Respect for people, forests and restricted areas.']].map(([a,b])=>`<div class="card"><div class="b"><h3>${a}</h3><p class="muted">${b}</p></div></div>`).join('')}</div></div>`;
 
-function authView(reg){return `<div class="auth"><div class="pic"><h1>${reg?'Begin your journey.':'Your next adventure starts here.'}</h1><p>FOOTPRINT – Every Journey Leaves a Footprint.</p></div><form id="af" novalidate><h2>${reg?'Create account':'Welcome back'}</h2>${reg?'<label>Full name</label><input name="name" autocomplete="name">':''}<label style="margin-top:10px">Email</label><input name="email" type="email" autocomplete="email"><label style="margin-top:10px">Password</label><div style="position:relative"><input name="pw" type="password" autocomplete="${reg?'new-password':'current-password'}"><button type="button" id="eye" class="chip" style="position:absolute;right:6px;top:5px;padding:4px 10px">Show</button></div>${reg?'<label style="margin-top:10px">Confirm password</label><input name="pw2" type="password">':'<p style="display:flex;justify-content:space-between;font-size:14px"><label style="text-transform:none;font-size:14px;display:flex;gap:6px;align-items:center"><input type="checkbox" name="rem" style="width:auto"> Remember me</label><a href="#forgot-password" id="fg">Forgot password?</a></p>'}<div class="err" id="ae"></div><button class="btn" style="width:100%">${reg?'Create account':'Log in'}</button><p class="muted">${reg?'Have an account? <a href="#login">Log in</a>':'New here? <a href="#register">Create an account</a>'}</p></form></div>`}
+function authView(reg){return `<div class="auth"><div class="pic"><h1>${reg?'Begin your journey.':'Your next adventure starts here.'}</h1><p>FOOTPRINT – Every Journey Leaves a Footprint.</p></div><form id="af" novalidate><h2>${reg?'Create account':'Welcome back'}</h2>${reg?'<label>Full name</label><input name="name" autocomplete="name">':''}<label style="margin-top:10px">Email</label><input name="email" type="email" autocomplete="email"><label style="margin-top:10px">Password</label><div style="position:relative"><input name="pw" type="password" autocomplete="${reg?'new-password':'current-password'}"><button type="button" id="eye" class="chip" style="position:absolute;right:6px;top:5px;padding:4px 10px">Show</button></div>${reg?'<label style="margin-top:10px">Confirm password</label><input name="pw2" type="password">':'<p style="font-size:14px"><label style="text-transform:none;font-size:14px;display:flex;gap:6px;align-items:center"><input type="checkbox" name="rem" style="width:auto"> Remember me</label></p>'}<div class="err" id="ae"></div><button class="btn" style="width:100%">${reg?'Create account':'Log in'}</button><div class="auth-divider">or verify with Google</div><div id="google-auth-slot"></div><p class="muted">${reg?'Have an account? <a href="#login">Log in</a>':'New here? <a href="#register">Create an account</a>'}</p></form></div>`}
 V.login=()=>authView(0);V.register=()=>authView(1);
 
-V['forgot-password']=()=>`<div class="auth"><div class="pic"><h1>Recover your journey.</h1><p>FOOTPRINT – Every Journey Leaves a Footprint.</p></div><form id="ff" novalidate><h2>Forgot password</h2><p class="muted">Enter your account email and we will send a password reset link.</p><label>Email</label><input name="email" type="email" autocomplete="email"><div class="err" id="fe"></div><button class="btn" style="width:100%">Send reset link</button><p class="muted"><a href="#login">Back to log in</a></p></form></div>`;
+V.admin=()=>{
+ const u=Auth.cur();
+ if(!u)return needLogin();
+ if(u.role!=='admin')return `<div class="wrap"><div class="empty"><h3>Admin access required</h3><p>Log in with the Footprint admin account to manage users and places.</p><a class="btn" href="#home">Go home</a></div></div>`;
+ return `<div class="wrap"><span class="badge">ADMIN PANEL</span><h2>Manage Footprint</h2><div id="admin-box"><div class="spin"></div><p class="empty">Loading admin dashboard…</p></div></div>`;
+};
 
-V['reset-password']=()=>`<div class="auth"><div class="pic"><h1>Set a new password.</h1><p>FOOTPRINT – Every Journey Leaves a Footprint.</p></div><form id="rf" novalidate><h2>Reset password</h2><label>Reset token</label><input name="token" value="${window.__resetToken||''}"><label style="margin-top:10px">New password</label><input name="pw" type="password" autocomplete="new-password"><label style="margin-top:10px">Confirm password</label><input name="pw2" type="password" autocomplete="new-password"><div class="err" id="re"></div><button class="btn" style="width:100%">Reset password</button><p class="muted"><a href="#login">Back to log in</a></p></form></div>`;
+async function renderAdmin(){
+ const box=$('#admin-box'),u=Auth.cur();
+ if(!box||!u||u.role!=='admin')return;
+ try{
+  const [{users},dests]=await Promise.all([Admin.users(),Destinations.loadAll()]);
+  box.innerHTML=`<div class="two" style="margin-top:16px">
+   <div class="card"><div class="b">
+    <h3>Add User Account</h3>
+    <form id="adm-add-user" novalidate>
+     <label>Full name</label><input name="fullName" required>
+     <label style="margin-top:8px">Email</label><input name="email" type="email" required>
+     <label style="margin-top:8px">Password (min 8 chars)</label><input name="password" type="password" required>
+     <label style="margin-top:8px">Role</label><select name="role"><option value="user">user</option><option value="admin">admin</option></select>
+     <div class="err" id="adm-uerr"></div>
+     <button class="btn sm">Create User</button>
+    </form>
+    <h3 style="margin-top:24px">Registered Users (${users.length})</h3>
+    <div id="adm-users">${users.map(x=>`<div class="slot" style="justify-content:space-between;align-items:center"><div><b>${x.fullName}</b> <span class="badge">${x.role}</span><div class="tag">${x.email}</div></div>${x.id===u.id?'<span class="tag">(You)</span>':`<button class="btn sm ghost" style="color:#c0392b" data-del-user="${x.id}">Delete</button>`}</div>`).join('')}</div>
+   </div></div>
+   <div class="card"><div class="b">
+    <h3>Add Custom Place to Explore Karnataka</h3>
+    <form id="adm-add-dest" novalidate>
+     <div class="grid g3">
+      <div><label>Place name</label><input name="name" placeholder="e.g. Kemmannugundi Ridge" required></div>
+      <div><label>District</label><input name="district" placeholder="e.g. Chikkamagaluru" required></div>
+      <div><label>Region</label><select name="region"><option>Malnad</option><option>Coastal</option><option>North</option><option>South</option></select></div>
+      <div><label>Best season</label><input name="bestSeason" value="Oct–Mar"></div>
+      <div><label>Avg daily budget (₹)</label><input name="averageDailyBudget" type="number" min="500" value="2200"></div>
+      <div><label>Categories (comma-sep)</label><input name="tags" placeholder="mountain, waterfall, budget" value="mountain, budget"></div>
+      <div><label>Latitude (optional if Geoapify set)</label><input name="latitude" type="number" step="any" placeholder="13.54"></div>
+      <div><label>Longitude (optional if Geoapify set)</label><input name="longitude" type="number" step="any" placeholder="75.75"></div>
+      <div><label>Local food</label><input name="localFood" placeholder="e.g. Akki rotti"></div>
+     </div>
+     <label style="margin-top:8px">Popular attractions (comma-separated)</label><input name="popularAttractions" placeholder="Z Point, Rock Garden, Hebbe Falls">
+     <label style="margin-top:8px">Hidden gems (comma-separated)</label><input name="hiddenGems" placeholder="Shanti Falls, Kallathigiri trail">
+     <label style="margin-top:8px">Photo URL (optional, auto-fetched if blank)</label><input name="image" placeholder="https://...">
+     <label style="margin-top:8px">Description</label><input name="description" placeholder="Short overview of this place">
+     <div class="err" id="adm-derr"></div>
+     <button class="btn sm gold">Add Place to Explore Karnataka</button>
+    </form>
+    <p class="tag" style="margin-top:16px">Currently <b>${dests.length}</b> destinations live in Explore Karnataka.</p>
+   </div></div>
+  </div>`;
+
+  $('#adm-add-user').onsubmit=async e=>{
+   e.preventDefault();
+   const v=Object.fromEntries(new FormData(e.target));
+   $('#adm-uerr').textContent='';
+   try{
+    await Admin.createUser(v);
+    toast('User account created');
+    renderAdmin();
+   }catch(err){$('#adm-uerr').textContent=err.message;}
+  };
+
+  $('#adm-users').onclick=async e=>{
+   const id=e.target.dataset.delUser;
+   if(!id)return;
+   try{
+    await Admin.deleteUser(id);
+    toast('User deleted');
+    renderAdmin();
+   }catch(err){toast(err.message);}
+  };
+
+  $('#adm-add-dest').onsubmit=async e=>{
+   e.preventDefault();
+   const v=Object.fromEntries(new FormData(e.target));
+   $('#adm-derr').textContent='';
+   try{
+    await Admin.createDestination(v);
+    toast('Custom place added to Explore Karnataka');
+    renderAdmin();
+   }catch(err){$('#adm-derr').textContent=err.message;}
+  };
+ }catch(err){
+  box.innerHTML=`<div class="empty"><h3>Could not load admin dashboard</h3><p>${err.message}</p></div>`;
+ }
+}
 
 function navRender(){
- const u=Auth.cur(),h=(location.hash.slice(1)||'home').split('?')[0];
+ const u=Auth.cur(),h=(location.hash.slice(1)||'login').split('?')[0];
+ if(!u){
+  $('#links').innerHTML=`<a class="l ${h!=='register'?'on':''}" href="#login">Log in</a><a class="btn sm gold" href="#register">Register</a>`;
+  $('#links').classList.remove('open');
+  return;
+ }
  const L=[['home','Home'],['explore','Explore Karnataka'],['plan','Plan a Trip'],['trips','My Trips'],['about','About Us']];
- $('#links').innerHTML=L.map(([k,l])=>`<a class="l ${h===k?'on':''}" href="#${k}">${l}</a>`).join('')+(u?`<a class="l" href="#trips">👤 ${(u.name||'Traveller').split(' ')[0]}</a><a class="l" href="#" id="lo">Logout</a>`:`<a class="l" href="#login">Log in</a><a class="btn sm gold" href="#register">Register</a>`);
+ if(u.role==='admin')L.push(['admin','Admin']);
+ const badge=u.isVerified?' ✓':'';
+ $('#links').innerHTML=L.map(([k,l])=>`<a class="l ${h===k?'on':''}" href="#${k}">${l}</a>`).join('')+`<a class="l" href="${u.role==='admin'?'#admin':'#trips'}">👤 ${(u.name||'Traveller').split(' ')[0]}${badge}</a><a class="l" href="#" id="lo">Logout</a>`;
  $('#links').classList.remove('open');
  const lo=$('#lo');
- if(lo)lo.onclick=async e=>{e.preventDefault();await Auth.logout();toast('Logged out');location.hash='home';navRender()};
+ if(lo)lo.onclick=async e=>{e.preventDefault();await Auth.logout();toast('Logged out');location.hash='login';route()};
+}
+
+function bindAuthForm(reg){
+ const af=$('#af');
+ if(!af)return;
+ $('#eye').onclick=e=>{const i=af.pw;i.type=i.type==='password'?'text':'password';e.target.textContent=i.type==='password'?'Show':'Hide'};
+ GoogleAuth.mountButton('google-auth-slot',reg?'Verify & Sign up with Google':'Verify / Sign in with Google');
+ af.onsubmit=async e=>{
+  e.preventDefault();
+  const v=Object.fromEntries(new FormData(af)),err=m=>($('#ae').textContent=m);
+  err('');
+  if(reg&&(v.name||'').trim().length<2)return err('Enter your full name.');
+  if(!/^\S+@\S+\.\S+$/.test(v.email||''))return err('Enter a valid email address.');
+  if((v.pw||'').length<8)return err('Password must be at least 8 characters.');
+  if(reg&&v.pw!==v.pw2)return err('Passwords do not match.');
+  try{
+   reg?await Auth.register(v.name.trim(),v.email,v.pw,v.pw2):await Auth.login(v.email,v.pw,v.rem);
+   toast(reg?'Account created. Welcome!':'Logged in');
+   location.hash='home';
+  }catch(x){err(x.message)}
+ };
 }
 
 function route(){
- const raw=location.hash.slice(1)||'home',h=raw.split('?')[0],query=raw.split('?')[1]||'';
- navRender();window.scrollTo(0,0);const app=$('#app');
+ const u=Auth.cur();
+ const raw=location.hash.slice(1)||(u?'home':'login'),h=raw.split('?')[0],query=raw.split('?')[1]||'';
+ const app=$('#app');
+
+ // Gate the entire app behind login: landing page shows ONLY login (or register if clicked)
+ if(!u&&h!=='login'&&h!=='register'){
+  if(location.hash!=='#login')history.replaceState(null,'','#login');
+  navRender();window.scrollTo(0,0);
+  app.innerHTML=V.login();
+  bindAuthForm(false);
+  return;
+ }
+ if(u&&(h==='login'||h==='register')){
+  location.hash='home';
+  return;
+ }
+
+ navRender();window.scrollTo(0,0);
 
  if(h==='plan-loading'){app.innerHTML=V['plan-loading']();return}
 
@@ -687,11 +901,6 @@ function route(){
   return;
  }
 
- if(h==='reset-password'){
-  const params=new URLSearchParams(query);
-  window.__resetToken=params.get('token')||'';
- }
-
  if(V[h]){
   window.__pre=h==='plan'?{dest:decodeURIComponent(query)}:(h==='plan-edit'?window.__edit:null);
   app.innerHTML=V[h]();
@@ -705,7 +914,11 @@ function route(){
   return;
  }
 
- if(h==='home'||h==='plan')bindPlanner();
+ if(h==='home'||h==='plan'){
+  bindPlanner();
+  if($('#google-verify-inline'))GoogleAuth.mountButton('google-verify-inline','Verify with Google');
+ }
+ if(h==='admin')renderAdmin();
 
  if(h==='explore'){
   renderDest();
@@ -764,53 +977,7 @@ function route(){
  }
 
  if(h==='login'||h==='register'){
-  const reg=h==='register',af=$('#af');
-  $('#eye').onclick=e=>{const i=af.pw;i.type=i.type==='password'?'text':'password';e.target.textContent=i.type==='password'?'Show':'Hide'};
-  af.onsubmit=async e=>{
-   e.preventDefault();
-   const v=Object.fromEntries(new FormData(af)),err=m=>($('#ae').textContent=m);
-   err('');
-   if(reg&&(v.name||'').trim().length<2)return err('Enter your full name.');
-   if(!/^\S+@\S+\.\S+$/.test(v.email||''))return err('Enter a valid email address.');
-   if((v.pw||'').length<8)return err('Password must be at least 8 characters.');
-   if(reg&&v.pw!==v.pw2)return err('Passwords do not match.');
-   try{
-    reg?await Auth.register(v.name.trim(),v.email,v.pw,v.pw2):await Auth.login(v.email,v.pw,v.rem);
-    toast(reg?'Account created. Welcome!':'Logged in');
-    location.hash='home';
-   }catch(x){err(x.message)}
-  };
- }
-
- if(h==='forgot-password'){
-  const ff=$('#ff');
-  ff.onsubmit=async e=>{
-   e.preventDefault();
-   const v=Object.fromEntries(new FormData(ff)),err=m=>($('#fe').textContent=m);
-   err('');
-   if(!/^\S+@\S+\.\S+$/.test(v.email||''))return err('Enter a valid email address.');
-   try{
-    const res=await Auth.forgotPassword(v.email.trim());
-    toast(res.message);
-   }catch(x){err(x.message)}
-  };
- }
-
- if(h==='reset-password'){
-  const rf=$('#rf');
-  rf.onsubmit=async e=>{
-   e.preventDefault();
-   const v=Object.fromEntries(new FormData(rf)),err=m=>($('#re').textContent=m);
-   err('');
-   if(!(v.token||'').trim())return err('Reset token is required.');
-   if((v.pw||'').length<8)return err('Password must be at least 8 characters.');
-   if(v.pw!==v.pw2)return err('Passwords do not match.');
-   try{
-    const res=await Auth.resetPassword(v.token.trim(),v.pw,v.pw2);
-    toast(res.message);
-    location.hash='login';
-   }catch(x){err(x.message)}
-  };
+  bindAuthForm(h==='register');
  }
 }
 

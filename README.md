@@ -131,9 +131,24 @@ footprint/
    EMAIL_FROM=your_gmail_address@gmail.com
    GEOAPIFY_API_KEY=your_geoapify_api_key
    GEOAPIFY_TILE_STYLE=osm-bright
+   GOOGLE_CLIENT_ID=your_google_oauth_client_id
    ```
 
 > **Email setup tip:** For Gmail, turn on 2-Step Verification on your Google account, create an **App Password**, and put that 16-character password in `EMAIL_PASS`. If you leave `EMAIL_USER`/`EMAIL_PASS` as placeholders during local testing, the forgot-password API still succeeds and prints the reset link in the backend terminal so you can test password resets without SMTP credentials.
+
+### Google OAuth 2.0 Email Verification Setup (Sign in / Verify with Google)
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and select your project.
+2. Go to **APIs & Services -> OAuth consent screen** (or **Google Auth Platform -> Branding / Audience**), configure **External**, add your app name (`FOOTPRINT`), and add your test Gmail addresses under **Test users** while in testing mode.
+3. Go to **APIs & Services -> Credentials -> Create Credentials -> OAuth client ID**.
+4. Choose **Web application** and add **Authorized JavaScript origins**:
+   - `http://localhost:8000`
+   - `http://localhost:5000`
+5. Copy the generated **Client ID** (ends in `.apps.googleusercontent.com`) and paste it into `backend/.env`:
+   ```env
+   GOOGLE_CLIENT_ID=1234567890-xxxxxxxx.apps.googleusercontent.com
+   ```
+6. Restart the backend (`npm start`). The **Verify / Sign in with Google** button on the Login/Register page and verification banner will verify the Google ID token via `POST /api/auth/google-verify` and mark `isVerified: true` in MongoDB.
 
 ### Geoapify & Leaflet.js Setup (Interactive Map, Live Places & Real-Time Routing)
 

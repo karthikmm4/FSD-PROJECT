@@ -505,34 +505,64 @@ async function generateTripPlan({
 
   const startPoint = await resolveStartingPoint(startingLocation);
 
-  // Merge stops across 1–3 destinations in balanced order so each destination is visited
+  // Allocate whole days sequentially so each day visits places from ONLY ONE destination
   const perDestData = resolvedDests.map((d) => buildStopsForSingleDestination(d, interests));
-  let mergedStops = [];
-  const maxLen = Math.max(...perDestData.map((x) => x.stops.length));
-  for (let i = 0; i < maxLen; i += 1) {
-    for (const bucket of perDestData) {
-      if (bucket.stops[i]) mergedStops.push(bucket.stops[i]);
+  const slotsPerDay = 3;
+  const destCount = resolvedDests.length;
+  const dayAssignments = [];
+
+  if (numberOfDays >= destCount) {
+    const base = Math.floor(numberOfDays / destCount);
+    const rem = numberOfDays % destCount;
+    for (let i = 0; i < destCount; i += 1) {
+      const daysForDest = base + (i < rem ? 1 : 0);
+      for (let k = 0; k < daysForDest; k += 1) {
+        dayAssignments.push(i);
+      }
+    }
+  } else {
+    for (let d = 0; d < numberOfDays; d += 1) {
+      dayAssignments.push(d);
     }
   }
 
-  const slotsPerDay = 3;
-  const neededStops = numberOfDays * slotsPerDay;
-  while (mergedStops.length < neededStops) {
-    const d = resolvedDests[mergedStops.length % resolvedDests.length];
-    mergedStops.push({
-      n: `${d.name} local market walk`,
-      destName: d.name,
-      kind: 'hangout',
-      km: 5,
-      dur: '1 h',
-      fee: 'Free',
-      lat: d.latitude,
-      lng: d.longitude,
-      coordinatesVerified: false
+  const stopCursors = new Array(destCount).fill(0);
+  const stops = [];
+  const itineraryDayBuckets = [];
+
+  for (let d = 0; d < numberOfDays; d += 1) {
+    const destIdx = dayAssignments[d];
+    const destObj = resolvedDests[destIdx];
+    const destPool = perDestData[destIdx].stops;
+    const dayStops = [];
+
+    for (let slotIdx = 0; slotIdx < slotsPerDay; slotIdx += 1) {
+      const cursor = stopCursors[destIdx];
+      if (cursor < destPool.length) {
+        dayStops.push(destPool[cursor]);
+        stopCursors[destIdx] += 1;
+      } else {
+        dayStops.push({
+          n: `${destObj.name} local market walk`,
+          destName: destObj.name,
+          kind: 'hangout',
+          km: 5,
+          dur: '1 h',
+          fee: 'Free',
+          lat: destObj.latitude,
+          lng: destObj.longitude,
+          coordinatesVerified: false
+        });
+      }
+    }
+
+    stops.push(...dayStops);
+    itineraryDayBuckets.push({
+      day: d + 1,
+      destObj,
+      dayStops
     });
   }
-
-  const stops = mergedStops.slice(0, neededStops);
 
   // Build route waypoints: intermediate destinations + verified attraction/gem stops
   const intermediateTargets = [
@@ -571,24 +601,17 @@ async function generateTripPlan({
     [startPoint, ...resolvedDests]
   );
 
-  const itinerary = [];
   const slotLabels = ['Morning', 'Afternoon', 'Evening'];
-  for (let d = 0; d < numberOfDays; d += 1) {
-    const dayStops = stops.slice(d * slotsPerDay, d * slotsPerDay + slotsPerDay);
-    const dayDestNames = [...new Set(dayStops.map((s) => s.destName).filter(Boolean))];
-    const mainDayDest =
-      resolvedDests.find((x) => x.name === dayDestNames[0]) || primaryDest;
-
-    itinerary.push({
-      day: d + 1,
-      destinations: dayDestNames,
-      slots: slotLabels.map((timeOfDay, idx) => ({
-        t: timeOfDay,
-        ...dayStops[idx]
-      })),
-      food: `Try ${mainDayDest.localFood || 'local Karnataka cuisine'} at a well-reviewed local eatery (sample suggestion).`
-    });
-  }
+  const itinerary = itineraryDayBuckets.map(({ day, destObj, dayStops }) => ({
+    day,
+    destination: destObj.name,
+    destinations: [destObj.name],
+    slots: slotLabels.map((timeOfDay, idx) => ({
+      t: timeOfDay,
+      ...dayStops[idx]
+    })),
+    food: `Try ${destObj.localFood || 'local Karnataka cuisine'} at a well-reviewed local eatery (sample suggestion).`
+  }));
 
   const budget = calculateBudget({
     estimatedDistance,

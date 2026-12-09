@@ -16,6 +16,8 @@ const plannerRoutes = require('./routes/plannerRoutes');
 const tripRoutes = require('./routes/tripRoutes');
 const budgetRoutes = require('./routes/budgetRoutes');
 const configRoutes = require('./routes/configRoutes');
+const adminRoutes = require('./routes/adminRoutes');
+const { ensureAdminAccount } = require('./scripts/seedAdmin');
 
 const app = express();
 
@@ -71,6 +73,7 @@ app.use('/api/planner', plannerRoutes);
 app.use('/api/trips', tripRoutes);
 app.use('/api/budget', budgetRoutes);
 app.use('/api/config', configRoutes);
+app.use('/api/admin', adminRoutes);
 
 // Optional static frontend serving when visiting backend URL directly
 const frontendDir = path.join(__dirname, '..', 'frontend');
@@ -89,6 +92,7 @@ async function startServer() {
 
   await connectDB();
   console.log('Connected to MongoDB');
+  await ensureAdminAccount();
 
   app.listen(PORT, () => {
     console.log(`FOOTPRINT backend running at http://localhost:${PORT}`);
