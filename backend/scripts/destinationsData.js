@@ -8,6 +8,8 @@
  * restaurants, and real stays directly into MongoDB.
  */
 
+const destinationPhotos = require('./destinationPhotos.json');
+
 const RAW_DESTINATIONS = [
   // Format: [name, district, region, tags, bestSeason, averageDailyBudget, latitude, longitude, popularAttractions, hiddenGems, localFood]
   ['Gokarna', 'Uttara Kannada', 'Coastal', ['beach', 'budget'], 'Oct–Mar', 2200, 14.53, 74.32, 'Om Beach, Mahabaleshwar Temple, Kudle Beach', 'Belekan Beach, Half Moon Beach, Paradise cove viewpoint', 'Fish thali'],
@@ -185,7 +187,7 @@ const destinationsData = RAW_DESTINATIONS.map((row) => {
     latitude,
     longitude,
     localFood,
-    image: 'assets/mountains.jpg',
+    image: destinationPhotos[name] || 'assets/mountains.jpg',
     dataVerified: false
   };
 });

@@ -179,12 +179,13 @@ describe('FOOTPRINT Full Backend API Test Suite', () => {
   });
 
   describe('2. Destinations & Hidden Gem Discovery', () => {
-    it('retrieves all 43 seeded Karnataka destinations across all 31 districts', async () => {
+    it('retrieves all 43 seeded Karnataka destinations across all 31 districts with landmark photos', async () => {
       const res = await request(app).get('/api/destinations');
       assert.equal(res.status, 200);
       assert.equal(res.body.count, 43);
       const uniqueDistricts = new Set(res.body.destinations.map((d) => d.district));
       assert.equal(uniqueDistricts.size, 31);
+      assert.ok(res.body.destinations.every((d) => typeof d.image === 'string' && d.image.startsWith('https://')));
     });
 
     it('filters destinations by region, district, category, and interest', async () => {
@@ -420,6 +421,10 @@ describe('FOOTPRINT Full Backend API Test Suite', () => {
         ]);
         assert.equal(res.body.plan.foodSuggestions[0].isVerified, true);
         assert.equal(res.body.plan.foodSuggestions[0].name, 'Hillside Café');
+        assert.ok(res.body.plan.routeRestaurants.length >= 1);
+        assert.ok(res.body.plan.routeHotels.length >= 1);
+        assert.equal(typeof res.body.plan.routeRestaurants[0].distanceFromRouteKm, 'number');
+        assert.ok(res.body.plan.travelTimeSummary.feasibilityWarning);
 
         // Verify MongoDB Destination collection remains untouched (still 43)
         const dbCount = await Destination.countDocuments();
@@ -431,6 +436,40 @@ describe('FOOTPRINT Full Backend API Test Suite', () => {
         if (prevKey === undefined) delete process.env.GEOAPIFY_API_KEY;
         else process.env.GEOAPIFY_API_KEY = prevKey;
       }
+    });
+
+    it('supports planning up to 3 destinations, rejects 4+, and warns on tight 1-2 day schedules', async () => {
+      const multiRes = await request(app)
+        .post('/api/planner/generate')
+        .send({
+          startingLocation: 'Bengaluru',
+          destinations: ['Coorg', 'Chikmagalur', 'Sakleshpur'],
+          numberOfDays: 2,
+          numberOfTravellers: 2,
+          totalBudget: 25000,
+          transportationMode: 'Own car',
+          interests: ['Nature and waterfalls']
+        });
+
+      assert.equal(multiRes.status, 200);
+      assert.deepEqual(multiRes.body.plan.destinations, ['Coorg', 'Chikmagalur', 'Sakleshpur']);
+      assert.equal(multiRes.body.plan.itinerary.length, 2);
+      assert.ok(multiRes.body.plan.travelTimeSummary.oneWayTravelText);
+      assert.ok(multiRes.body.plan.travelTimeSummary.roundTripTravelText);
+      assert.ok(multiRes.body.plan.travelTimeSummary.feasibilityWarning);
+
+      const tooManyRes = await request(app)
+        .post('/api/planner/generate')
+        .send({
+          startingLocation: 'Bengaluru',
+          destinations: ['Coorg', 'Chikmagalur', 'Sakleshpur', 'Hampi'],
+          numberOfDays: 4,
+          numberOfTravellers: 2,
+          totalBudget: 30000,
+          transportationMode: 'Own car'
+        });
+
+      assert.equal(tooManyRes.status, 400);
     });
 
     it('calculates budget across transportation modes and regenerates with new style', async () => {

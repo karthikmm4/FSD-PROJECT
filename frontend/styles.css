@@ -41,6 +41,10 @@ input:focus,select:focus{outline:2px solid var(--e);border-color:var(--e)}
 .mapfoot{padding:10px 14px;background:var(--card);border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--mut)}
 .pop{position:absolute;left:12px;bottom:12px;right:12px;background:var(--card);border-radius:14px;padding:12px;box-shadow:0 6px 20px rgba(0,0,0,.2);font-size:14px;color:var(--ink)}
 .tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.bar{height:10px;border-radius:9px;background:var(--sand);overflow:hidden}.bar i{display:block;height:100%;background:var(--e)}
+.dest-wrap{display:flex;flex-direction:column;gap:8px}.dest-row{display:flex;gap:6px;align-items:center}.dest-row button{padding:7px 11px;border-radius:10px;border:1.5px solid var(--line);background:var(--cream);color:var(--ink);cursor:pointer}
+.warn-box{background:#fff3cd;color:#664d03;border:1.5px solid #e6c65a;border-radius:14px;padding:14px 16px;margin:14px 0;font-size:14px}
+.time-panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:12px 0;display:flex;flex-wrap:wrap;gap:18px;align-items:center;font-size:14px}
+.map-toggles{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.map-toggles label{display:inline-flex;align-items:center;gap:5px;margin:0;text-transform:none;letter-spacing:0;font-size:12px;cursor:pointer;color:var(--ink)}.map-toggles input{width:auto;padding:0}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));background:var(--g);color:#fff;padding:12px 20px;border-radius:99px;z-index:50;display:none}
 .empty{text-align:center;padding:50px 10px;color:var(--mut)}.spin{width:42px;height:42px;border:4px solid var(--sand);border-top-color:var(--e);border-radius:50%;animation:s 1s linear infinite;margin:60px auto}@keyframes s{to{transform:rotate(360deg)}}
 :root{--photo:url("assets/mountains.jpg")}

@@ -23,7 +23,8 @@ async function seedDestinations() {
             popularAttractions: dest.popularAttractions,
             bestSeason: dest.bestSeason,
             averageDailyBudget: dest.averageDailyBudget,
-            localFood: dest.localFood
+            localFood: dest.localFood,
+            image: dest.image
           }
         }
       );

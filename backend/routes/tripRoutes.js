@@ -22,7 +22,19 @@ router.post(
       .trim()
       .notEmpty()
       .withMessage('Starting location is required.'),
-    body('destination').trim().notEmpty().withMessage('Destination is required.'),
+    body('destinations')
+      .optional()
+      .isArray({ min: 1, max: 3 })
+      .withMessage('You can save up to 3 destinations per trip.'),
+    body('destination').custom((val, { req }) => {
+      const hasArr =
+        Array.isArray(req.body.destinations) &&
+        req.body.destinations.some((d) => String(d || '').trim().length > 0);
+      if (!hasArr && !String(val || '').trim()) {
+        throw new Error('Destination is required.');
+      }
+      return true;
+    }),
     body('numberOfDays')
       .isInt({ min: 1, max: 7 })
       .withMessage('Days must be between 1 and 7.'),
@@ -49,6 +61,7 @@ router.put(
   [
     body('startingLocation').optional().trim().notEmpty(),
     body('destination').optional().trim().notEmpty(),
+    body('destinations').optional().isArray({ min: 1, max: 3 }),
     body('numberOfDays').optional().isInt({ min: 1, max: 7 }),
     body('numberOfTravellers').optional().isInt({ min: 1, max: 20 }),
     body('totalBudget').optional().isFloat({ min: 1000 }),

@@ -5,7 +5,8 @@ const {
   isPlacesConfigured,
   searchPlaceByText,
   fetchLiveDestinationData,
-  enhanceDbDestinationLive
+  enhanceDbDestinationLive,
+  findPlacesAlongRoute
 } = require('./placesService');
 
 const INTEREST_TO_TAGS = {
@@ -20,7 +21,6 @@ const INTEREST_TO_TAGS = {
   Relaxation: ['beach', 'budget']
 };
 
-// Approximate coordinates for common starting towns if not found in Destination collection
 const FALLBACK_COORDS = {
   bengaluru: { latitude: 12.97, longitude: 77.59, name: 'Bengaluru' },
   bangalore: { latitude: 12.97, longitude: 77.59, name: 'Bengaluru' },
@@ -35,6 +35,14 @@ const FALLBACK_COORDS = {
   davangere: { latitude: 14.46, longitude: 75.92, name: 'Davangere' }
 };
 
+const AVG_SPEED_KMH = {
+  'Own car': 50,
+  'Taxi / cab': 50,
+  'Bike / two-wheeler': 42,
+  Bus: 38,
+  Train: 52
+};
+
 function haversineDistanceKm(a, b) {
   const toRad = Math.PI / 180;
   const dLat = (b.latitude - a.latitude) * toRad;
@@ -44,12 +52,30 @@ function haversineDistanceKm(a, b) {
     Math.cos(a.latitude * toRad) *
       Math.cos(b.latitude * toRad) *
       Math.sin(dLng / 2) ** 2;
-  // Multiply straight-line distance by 1.3 as a rough road-route approximation
   return Math.round(12742 * Math.asin(Math.sqrt(x)) * 1.3);
 }
 
 function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function formatMinutesText(totalMins) {
+  const mins = Math.max(0, Math.round(totalMins));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h > 0 && m > 0) return `${h} hr ${m} min`;
+  if (h > 0) return `${h} hr`;
+  return `${m} min`;
+}
+
+function parseDurationToMinutes(durationText) {
+  if (!durationText) return null;
+  let total = 0;
+  const hrMatch = String(durationText).match(/(\d+)\s*hr/i);
+  const minMatch = String(durationText).match(/(\d+)\s*min/i);
+  if (hrMatch) total += parseInt(hrMatch[1], 10) * 60;
+  if (minMatch) total += parseInt(minMatch[1], 10);
+  return total > 0 ? total : null;
 }
 
 async function resolveDestination(nameOrId) {
@@ -100,7 +126,6 @@ async function resolveStartingPoint(startingLocation) {
     }
   }
 
-  // Default to Bengaluru coordinates when unknown starting town is entered without Places API
   return {
     name: clean,
     latitude: 12.97,
@@ -109,7 +134,30 @@ async function resolveStartingPoint(startingLocation) {
   };
 }
 
-function buildFoodSuggestions(dest) {
+function buildFoodSuggestions(dest, routeRestaurants = []) {
+  if (Array.isArray(routeRestaurants) && routeRestaurants.length > 0) {
+    return routeRestaurants.map((r) => ({
+      name: r.name,
+      address: r.address || '',
+      cuisine: r.cuisine || dest.localFood || 'Restaurant / Café',
+      priceRange: 'Varies',
+      signatureDish: dest.localFood || 'Local cuisine',
+      latitude: r.latitude,
+      longitude: r.longitude,
+      distanceFromRouteKm: r.distanceFromRouteKm,
+      mapUrl:
+        r.mapUrl ||
+        (typeof r.latitude === 'number'
+          ? `https://www.openstreetmap.org/?mlat=${r.latitude}&mlon=${r.longitude}#map=16/${r.latitude}/${r.longitude}`
+          : ''),
+      ratingNote:
+        typeof r.distanceFromRouteKm === 'number'
+          ? `${r.distanceFromRouteKm} km from route · Geoapify Places`
+          : 'Along route · Geoapify Places',
+      isVerified: true
+    }));
+  }
+
   if (Array.isArray(dest.restaurants) && dest.restaurants.length > 0) {
     return dest.restaurants.map((r) => ({
       name: r.name,
@@ -124,8 +172,17 @@ function buildFoodSuggestions(dest) {
       signatureDish: dest.localFood || 'Local cuisine',
       latitude: r.latitude,
       longitude: r.longitude,
-      mapUrl: r.mapUrl || r.googleMapsUrl || (typeof r.latitude === 'number' ? `https://www.openstreetmap.org/?mlat=${r.latitude}&mlon=${r.longitude}#map=16/${r.latitude}/${r.longitude}` : ''),
-      ratingNote: r.rating ? `Rating: ${r.rating} (${r.userRatingsTotal || 0} reviews)` : (r.address ? 'Verified via Geoapify Places' : 'Local place'),
+      mapUrl:
+        r.mapUrl ||
+        r.googleMapsUrl ||
+        (typeof r.latitude === 'number'
+          ? `https://www.openstreetmap.org/?mlat=${r.latitude}&mlon=${r.longitude}#map=16/${r.latitude}/${r.longitude}`
+          : ''),
+      ratingNote: r.rating
+        ? `Rating: ${r.rating} (${r.userRatingsTotal || 0} reviews)`
+        : r.address
+          ? 'Verified via Geoapify Places'
+          : 'Local place',
       isVerified: true
     }));
   }
@@ -159,7 +216,30 @@ function buildFoodSuggestions(dest) {
   ];
 }
 
-function buildStaySuggestions(dest, budgetCategory) {
+function buildStaySuggestions(dest, budgetCategory, routeHotels = []) {
+  if (Array.isArray(routeHotels) && routeHotels.length > 0) {
+    return routeHotels.map((s) => ({
+      name: s.name,
+      address: s.address || '',
+      amenities: s.address || s.category,
+      category: s.category || budgetCategory,
+      estimatedNightlyRate: { Budget: 900, Standard: 2400, Premium: 6500 }[s.category || budgetCategory],
+      latitude: s.latitude,
+      longitude: s.longitude,
+      distanceFromRouteKm: s.distanceFromRouteKm,
+      mapUrl:
+        s.mapUrl ||
+        (typeof s.latitude === 'number'
+          ? `https://www.openstreetmap.org/?mlat=${s.latitude}&mlon=${s.longitude}#map=16/${s.latitude}/${s.longitude}`
+          : ''),
+      ratingNote:
+        typeof s.distanceFromRouteKm === 'number'
+          ? `${s.distanceFromRouteKm} km from route · Geoapify Places`
+          : 'Along route · Geoapify Places',
+      isVerified: true
+    }));
+  }
+
   if (Array.isArray(dest.stays) && dest.stays.length > 0) {
     const matched = dest.stays.filter((s) => s.category === budgetCategory);
     const list = matched.length ? matched : dest.stays.slice(0, 3);
@@ -173,8 +253,17 @@ function buildStaySuggestions(dest, budgetCategory) {
       estimatedNightlyRate: s.estimatedNightlyRate || { Budget: 900, Standard: 2400, Premium: 6500 }[budgetCategory],
       latitude: s.latitude,
       longitude: s.longitude,
-      mapUrl: s.mapUrl || s.googleMapsUrl || (typeof s.latitude === 'number' ? `https://www.openstreetmap.org/?mlat=${s.latitude}&mlon=${s.longitude}#map=16/${s.latitude}/${s.longitude}` : ''),
-      ratingNote: s.rating ? `Rating: ${s.rating} (${s.userRatingsTotal || 0} reviews)` : (s.address ? 'Verified via Geoapify Places' : 'Local stay'),
+      mapUrl:
+        s.mapUrl ||
+        s.googleMapsUrl ||
+        (typeof s.latitude === 'number'
+          ? `https://www.openstreetmap.org/?mlat=${s.latitude}&mlon=${s.longitude}#map=16/${s.latitude}/${s.longitude}`
+          : ''),
+      ratingNote: s.rating
+        ? `Rating: ${s.rating} (${s.userRatingsTotal || 0} reviews)`
+        : s.address
+          ? 'Verified via Geoapify Places'
+          : 'Local stay',
       isVerified: true
     }));
   }
@@ -209,54 +298,7 @@ function scoreGemForInterests(gem, interests) {
   }, 0);
 }
 
-/**
- * Generates a complete day-wise Karnataka travel plan from MongoDB destination data.
- */
-async function generateTripPlan({
-  startingLocation,
-  destination,
-  numberOfDays,
-  numberOfTravellers,
-  totalBudget,
-  transportationMode,
-  interests = [],
-  travelStyle = ''
-}) {
-  if (!TRANSPORT_MODES[transportationMode]) {
-    const err = new Error(`Unsupported transportation mode: ${transportationMode}`);
-    err.statusCode = 400;
-    throw err;
-  }
-
-  let dest = null;
-  let destinationSource = 'mongodb';
-  let placesEnrichedLive = false;
-
-  const dbDest = await resolveDestination(destination);
-  if (dbDest) {
-    const enhanced = await enhanceDbDestinationLive(dbDest);
-    dest = enhanced.dest;
-    placesEnrichedLive = enhanced.placesEnrichedLive;
-  } else if (isPlacesConfigured()) {
-    dest = await fetchLiveDestinationData(destination, interests);
-    if (dest) {
-      destinationSource = 'geoapify_places_live';
-      placesEnrichedLive = true;
-    }
-  }
-
-  if (!dest) {
-    const err = new Error(
-      isPlacesConfigured()
-        ? `Could not find "${destination}" in the Karnataka database or Geoapify Places.`
-        : `Destination "${destination}" was not found in the Karnataka dataset. Configure GEOAPIFY_API_KEY in backend/.env to plan trips to any custom destination.`
-    );
-    err.statusCode = 404;
-    throw err;
-  }
-
-  const startPoint = await resolveStartingPoint(startingLocation);
-
+function buildStopsForSingleDestination(dest, interests) {
   const interestTags = interests.flatMap((i) => INTEREST_TO_TAGS[i] || []);
   const destTags = dest.tags && dest.tags.length ? dest.tags : dest.category || [];
   const matchesDestinationTags = interestTags.some((t) => destTags.includes(t));
@@ -273,6 +315,7 @@ async function generateTripPlan({
       typeof detail.longitude === 'number';
     return {
       n: name,
+      destName: dest.name,
       kind: 'attraction',
       km: 6 + idx * 7,
       dur: '1.5–2 h',
@@ -292,6 +335,7 @@ async function generateTripPlan({
     const hasCoords = typeof gem.latitude === 'number' && typeof gem.longitude === 'number';
     return {
       n: gem.name,
+      destName: dest.name,
       kind: 'gem',
       km: 10 + idx * 8,
       dur: '1–2 h',
@@ -306,56 +350,243 @@ async function generateTripPlan({
     };
   });
 
-  let stops = [...attractionStops, ...gemStops];
-
-  // Prioritize hidden gems first when Photography or matching destination interests are chosen
+  const combined = [...attractionStops, ...gemStops];
   if (interests.includes('Photography') || matchesDestinationTags) {
-    stops.sort((a, b) => (b.kind === 'gem' ? 1 : 0) - (a.kind === 'gem' ? 1 : 0));
+    combined.sort((a, b) => (b.kind === 'gem' ? 1 : 0) - (a.kind === 'gem' ? 1 : 0));
+  }
+
+  return { stops: combined, sortedGems };
+}
+
+function buildTravelTimeSummary({
+  startPoint,
+  resolvedDests,
+  estimatedDistance,
+  realRouteDurationText,
+  transportationMode,
+  numberOfDays,
+  stopCount
+}) {
+  const speed = AVG_SPEED_KMH[transportationMode] || 48;
+  const parsedMinutes = parseDurationToMinutes(realRouteDurationText);
+  const oneWayTravelMinutes = parsedMinutes ?? Math.max(15, Math.round((estimatedDistance / speed) * 60));
+
+  const lastDest = resolvedDests[resolvedDests.length - 1];
+  const returnDistanceKm = haversineDistanceKm(lastDest, startPoint);
+  const returnMinutes = Math.max(15, Math.round((returnDistanceKm / speed) * 60));
+  const roundTripTravelMinutes = oneWayTravelMinutes + returnMinutes;
+
+  const oneWayTravelHours = Number((oneWayTravelMinutes / 60).toFixed(1));
+  const roundTripTravelHours = Number((roundTripTravelMinutes / 60).toFixed(1));
+  const totalSightseeingHours = Number((stopCount * 1.75).toFixed(1));
+  const totalRequiredHours = Number((roundTripTravelHours + totalSightseeingHours).toFixed(1));
+  const availableDaylightHours = numberOfDays * 11;
+
+  const isLongDistance = estimatedDistance >= 150 || roundTripTravelHours >= 5;
+
+  let feasibilityWarning = null;
+  const destCount = resolvedDests.length;
+
+  if (
+    numberOfDays <= 2 &&
+    (roundTripTravelHours >= numberOfDays * 5.5 ||
+      totalRequiredHours > availableDaylightHours ||
+      (destCount >= 2 && numberOfDays === 1) ||
+      (destCount === 3 && numberOfDays <= 2) ||
+      (estimatedDistance >= 200 && numberOfDays === 1))
+  ) {
+    const recommendedDays = Math.min(7, Math.max(numberOfDays + 1, Math.ceil(totalRequiredHours / 8.5)));
+    feasibilityWarning =
+      `In ${numberOfDays} day${numberOfDays > 1 ? 's' : ''}, visiting all ${stopCount} stops across ${
+        destCount > 1 ? `${destCount} destinations` : resolvedDests[0].name
+      } while completing ~${formatMinutesText(roundTripTravelMinutes)} of round-trip travel (~${estimatedDistance + returnDistanceKm} km total) will not all be realistically possible. ` +
+      `Expect heavy rushing or skipped sights. Consider extending your trip to ${recommendedDays} days or choosing fewer stops/destinations.`;
+  } else if (totalRequiredHours > availableDaylightHours + 2) {
+    feasibilityWarning =
+      `Tight schedule: combined travel (~${formatMinutesText(roundTripTravelMinutes)}) and sightseeing (~${totalSightseeingHours} hr) may exceed comfortable daylight hours for ${numberOfDays} days. Consider trimming a few stops.`;
+  }
+
+  return {
+    oneWayDistanceKm: estimatedDistance,
+    returnDistanceKm,
+    totalRoundTripDistanceKm: estimatedDistance + returnDistanceKm,
+    oneWayTravelMinutes,
+    oneWayTravelText: formatMinutesText(oneWayTravelMinutes),
+    roundTripTravelMinutes,
+    roundTripTravelText: formatMinutesText(roundTripTravelMinutes),
+    totalSightseeingHours,
+    isLongDistance,
+    isFeasible: !feasibilityWarning,
+    feasibilityWarning
+  };
+}
+
+/**
+ * Generates a complete day-wise travel plan supporting 1 to 3 destinations,
+ * route-adjacent restaurants & hotels, and travel-time feasibility warnings.
+ */
+async function generateTripPlan({
+  startingLocation,
+  destination,
+  destinations,
+  numberOfDays,
+  numberOfTravellers,
+  totalBudget,
+  transportationMode,
+  interests = [],
+  travelStyle = ''
+}) {
+  if (!TRANSPORT_MODES[transportationMode]) {
+    const err = new Error(`Unsupported transportation mode: ${transportationMode}`);
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const rawList =
+    Array.isArray(destinations) && destinations.length
+      ? destinations
+      : [destination];
+
+  const requestedNames = [];
+  const seenNames = new Set();
+  for (const item of rawList) {
+    const clean = String(item || '').trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seenNames.has(key)) continue;
+    seenNames.add(key);
+    requestedNames.push(clean);
+  }
+
+  if (requestedNames.length === 0 || requestedNames.length > 3) {
+    const err = new Error('Please choose between 1 and 3 destinations.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const resolvedDests = [];
+  let anyFromLivePlaces = false;
+  let allFromLivePlaces = true;
+  let placesEnrichedLive = false;
+
+  for (const name of requestedNames) {
+    const dbDest = await resolveDestination(name);
+    if (dbDest) {
+      allFromLivePlaces = false;
+      const enhanced = await enhanceDbDestinationLive(dbDest);
+      resolvedDests.push(enhanced.dest);
+      if (enhanced.placesEnrichedLive) placesEnrichedLive = true;
+    } else if (isPlacesConfigured()) {
+      const liveDest = await fetchLiveDestinationData(name, interests);
+      if (liveDest) {
+        anyFromLivePlaces = true;
+        placesEnrichedLive = true;
+        resolvedDests.push(liveDest);
+      } else {
+        const err = new Error(`Could not find "${name}" in the Karnataka database or Geoapify Places.`);
+        err.statusCode = 404;
+        throw err;
+      }
+    } else {
+      const err = new Error(
+        `Destination "${name}" was not found in the Karnataka dataset. Configure GEOAPIFY_API_KEY in backend/.env to plan trips to any custom destination.`
+      );
+      err.statusCode = 404;
+      throw err;
+    }
+  }
+
+  const primaryDest = resolvedDests[0];
+  const destinationSource = allFromLivePlaces
+    ? 'geoapify_places_live'
+    : anyFromLivePlaces
+      ? 'hybrid'
+      : 'mongodb';
+
+  const startPoint = await resolveStartingPoint(startingLocation);
+
+  // Merge stops across 1–3 destinations in balanced order so each destination is visited
+  const perDestData = resolvedDests.map((d) => buildStopsForSingleDestination(d, interests));
+  let mergedStops = [];
+  const maxLen = Math.max(...perDestData.map((x) => x.stops.length));
+  for (let i = 0; i < maxLen; i += 1) {
+    for (const bucket of perDestData) {
+      if (bucket.stops[i]) mergedStops.push(bucket.stops[i]);
+    }
   }
 
   const slotsPerDay = 3;
   const neededStops = numberOfDays * slotsPerDay;
-  while (stops.length < neededStops) {
-    const idx = stops.length;
-    stops.push({
-      n: `${dest.name} local market walk`,
+  while (mergedStops.length < neededStops) {
+    const d = resolvedDests[mergedStops.length % resolvedDests.length];
+    mergedStops.push({
+      n: `${d.name} local market walk`,
+      destName: d.name,
       kind: 'hangout',
       km: 5,
       dur: '1 h',
       fee: 'Free',
-      lat: Number((dest.latitude + 0.02).toFixed(4)),
-      lng: Number((dest.longitude + ((0.02 * idx) % 0.1)).toFixed(4))
+      lat: d.latitude,
+      lng: d.longitude,
+      coordinatesVerified: false
     });
   }
 
-  stops = stops.slice(0, neededStops);
+  const stops = mergedStops.slice(0, neededStops);
 
+  // Build route waypoints: intermediate destinations + verified attraction/gem stops
+  const intermediateTargets = [
+    ...resolvedDests.slice(0, -1).map((d) => ({
+      lat: d.latitude,
+      lng: d.longitude,
+      coordinatesVerified: true
+    })),
+    ...stops.filter((s) => s.coordinatesVerified)
+  ];
+
+  const lastDest = resolvedDests[resolvedDests.length - 1];
   const realRoute = await computeRealtimeRoute({
     origin: startPoint,
-    destination: dest,
-    intermediates: stops,
+    destination: lastDest,
+    intermediates: intermediateTargets,
     transportationMode
   });
 
-  const estimatedDistance = realRoute
-    ? realRoute.distanceKm
-    : haversineDistanceKm(startPoint, dest);
+  // Fallback leg-by-leg Haversine distance across start -> dest1 -> dest2 -> dest3
+  let fallbackDistance = 0;
+  let prev = startPoint;
+  for (const d of resolvedDests) {
+    fallbackDistance += haversineDistanceKm(prev, d);
+    prev = d;
+  }
+
+  const estimatedDistance = realRoute ? realRoute.distanceKm : fallbackDistance;
   const distanceSource = realRoute ? realRoute.source : 'haversine_estimate';
   const distanceNote = realRoute
     ? 'Real-time road route and travel time calculated via Geoapify Routing API (fares remain estimates).'
     : 'Estimated straight-line Haversine distance × 1.3 (not live road navigation).';
 
+  const { routeRestaurants, routeHotels } = await findPlacesAlongRoute(
+    realRoute?.routeCoordinates || [],
+    [startPoint, ...resolvedDests]
+  );
+
   const itinerary = [];
   const slotLabels = ['Morning', 'Afternoon', 'Evening'];
   for (let d = 0; d < numberOfDays; d += 1) {
     const dayStops = stops.slice(d * slotsPerDay, d * slotsPerDay + slotsPerDay);
+    const dayDestNames = [...new Set(dayStops.map((s) => s.destName).filter(Boolean))];
+    const mainDayDest =
+      resolvedDests.find((x) => x.name === dayDestNames[0]) || primaryDest;
+
     itinerary.push({
       day: d + 1,
+      destinations: dayDestNames,
       slots: slotLabels.map((timeOfDay, idx) => ({
         t: timeOfDay,
         ...dayStops[idx]
       })),
-      food: `Try ${dest.localFood || 'local Karnataka cuisine'} at a well-reviewed local eatery (sample suggestion).`
+      food: `Try ${mainDayDest.localFood || 'local Karnataka cuisine'} at a well-reviewed local eatery (sample suggestion).`
     });
   }
 
@@ -369,16 +600,31 @@ async function generateTripPlan({
     stopCount: stops.length
   });
 
-  const recommendedGems = sortedGems.map((gem) => ({
-    name: gem.name,
-    description: gem.description,
-    latitude: gem.latitude,
-    longitude: gem.longitude,
-    interests: gem.interests,
-    requiresPermission: Boolean(gem.requiresPermission),
-    accessNote: gem.accessNote,
-    responsibleTourism: gem.responsibleTourism
-  }));
+  const recommendedGems = perDestData.flatMap((bucket, idx) =>
+    bucket.sortedGems.map((gem) => ({
+      destinationName: resolvedDests[idx].name,
+      name: gem.name,
+      description: gem.description,
+      latitude: gem.latitude,
+      longitude: gem.longitude,
+      interests: gem.interests,
+      requiresPermission: Boolean(gem.requiresPermission),
+      accessNote: gem.accessNote,
+      responsibleTourism: gem.responsibleTourism
+    }))
+  );
+
+  const travelTimeSummary = buildTravelTimeSummary({
+    startPoint,
+    resolvedDests,
+    estimatedDistance,
+    realRouteDurationText: realRoute?.durationText || null,
+    transportationMode,
+    numberOfDays,
+    stopCount: stops.length
+  });
+
+  const destinationLabel = resolvedDests.map((d) => d.name).join(' → ');
 
   return {
     startingLocation: startPoint.name,
@@ -387,18 +633,31 @@ async function generateTripPlan({
       longitude: startPoint.longitude,
       source: startPoint.coordinateSource
     },
-    destination: dest.name,
-    destinationId: dest._id,
+    destination: destinationLabel,
+    destinations: resolvedDests.map((d) => d.name),
+    destinationId: primaryDest._id || null,
     destinationDetails: {
-      name: dest.name,
-      district: dest.district,
-      region: dest.region,
-      bestSeason: dest.bestSeason,
-      localFood: dest.localFood,
-      latitude: dest.latitude,
-      longitude: dest.longitude,
-      dataVerified: Boolean(dest.dataVerified)
+      name: primaryDest.name,
+      district: primaryDest.district,
+      region: primaryDest.region,
+      bestSeason: primaryDest.bestSeason,
+      localFood: primaryDest.localFood,
+      latitude: primaryDest.latitude,
+      longitude: primaryDest.longitude,
+      image: primaryDest.image || 'assets/mountains.jpg',
+      dataVerified: Boolean(primaryDest.dataVerified)
     },
+    destinationsDetails: resolvedDests.map((d) => ({
+      name: d.name,
+      district: d.district,
+      region: d.region,
+      bestSeason: d.bestSeason,
+      localFood: d.localFood,
+      latitude: d.latitude,
+      longitude: d.longitude,
+      image: d.image || 'assets/mountains.jpg',
+      dataVerified: Boolean(d.dataVerified)
+    })),
     numberOfDays,
     numberOfTravellers,
     totalBudget,
@@ -409,13 +668,16 @@ async function generateTripPlan({
     distanceSource,
     destinationSource,
     placesEnrichedLive,
-    estimatedTravelDuration: realRoute?.durationText || null,
+    estimatedTravelDuration: realRoute?.durationText || travelTimeSummary.oneWayTravelText,
+    travelTimeSummary,
     routeCoordinates: realRoute?.routeCoordinates || [],
     routeLegs: realRoute?.legs || [],
     distanceNote,
     stops,
     itinerary,
     hiddenGems: recommendedGems,
+    routeRestaurants,
+    routeHotels,
     budgetBreakdown: budget.breakdown,
     estimatedTotal: budget.estimatedTotal,
     costPerPerson: budget.costPerPerson,
@@ -425,8 +687,8 @@ async function generateTripPlan({
     budgetCategory: budget.budgetCategory,
     rooms: budget.rooms,
     nightlyRate: budget.nightlyRate,
-    foodSuggestions: buildFoodSuggestions(dest),
-    staySuggestions: buildStaySuggestions(dest, budget.budgetCategory),
+    foodSuggestions: buildFoodSuggestions(primaryDest, routeRestaurants),
+    staySuggestions: buildStaySuggestions(primaryDest, budget.budgetCategory, routeHotels),
     responsibleTravel:
       'Carry your waste back, avoid plastics, stay on marked trails, honour temple and village customs, and never enter forest or restricted zones without permission.',
     isEstimate: true

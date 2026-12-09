@@ -158,7 +158,7 @@ async function fetchLiveDestinationData(destinationName, interests = []) {
   const center = await searchPlaceByText(`${destinationName}, India`);
   if (!center) return null;
 
-  const [attractionsRaw, gemsRaw, restaurantsRaw, staysRaw] = await Promise.all([
+  const [attractionsRaw, gemsRaw, restaurantsRaw, staysRaw, photoUrl] = await Promise.all([
     searchNearbyPlaces(
       center.latitude,
       center.longitude,
@@ -186,7 +186,8 @@ async function fetchLiveDestinationData(destinationName, interests = []) {
       'accommodation.hotel,accommodation.guest_house,accommodation.hostel',
       15000,
       6
-    )
+    ),
+    fetchPlacePhoto(center.name || destinationName)
   ]);
 
   const seenNames = new Set();
@@ -246,6 +247,7 @@ async function fetchLiveDestinationData(destinationName, interests = []) {
     longitude: center.longitude,
     placeId: center.placeId,
     localFood: 'local regional cuisine',
+    image: photoUrl || 'assets/mountains.jpg',
     dataVerified: true,
     isLiveApiData: true
   };
@@ -358,11 +360,177 @@ async function enhanceDbDestinationLive(destDoc) {
   return { dest: plain, placesEnrichedLive: enrichedAny };
 }
 
+async function fetchPlacePhoto(placeName) {
+  if (process.env.NODE_ENV === 'test' && process.env.ENABLE_LIVE_APIS_IN_TEST !== 'true') {
+    return null;
+  }
+  try {
+    const url = new URL('https://en.wikipedia.org/w/api.php');
+    url.searchParams.set('action', 'query');
+    url.searchParams.set('titles', String(placeName || '').trim());
+    url.searchParams.set('prop', 'pageimages');
+    url.searchParams.set('piprop', 'thumbnail');
+    url.searchParams.set('pithumbsize', '800');
+    url.searchParams.set('redirects', '1');
+    url.searchParams.set('format', 'json');
+
+    const res = await fetch(url.toString(), {
+      headers: { 'User-Agent': 'FootprintTravelPlanner/1.0' },
+      signal: AbortSignal.timeout(3500)
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const pages = data?.query?.pages || {};
+    for (const page of Object.values(pages)) {
+      const src = page?.thumbnail?.source;
+      if (src && !src.toLowerCase().endsWith('.svg')) {
+        return src;
+      }
+    }
+    return null;
+  } catch (_err) {
+    return null;
+  }
+}
+
+function pointToSegmentKm(lat, lon, lat1, lon1, lat2, lon2) {
+  const cosLat = Math.cos(((lat1 + lat2) / 2) * (Math.PI / 180));
+  const kmPerDegLat = 111.32;
+  const kmPerDegLon = 111.32 * cosLat;
+
+  const px = (lon - lon1) * kmPerDegLon;
+  const py = (lat - lat1) * kmPerDegLat;
+  const dx = (lon2 - lon1) * kmPerDegLon;
+  const dy = (lat2 - lat1) * kmPerDegLat;
+  const lenSq = dx * dx + dy * dy;
+
+  let t = 0;
+  if (lenSq > 0) {
+    t = Math.max(0, Math.min(1, (px * dx + py * dy) / lenSq));
+  }
+  const projX = t * dx;
+  const projY = t * dy;
+  return Math.hypot(px - projX, py - projY);
+}
+
+function minDistanceToRouteKm(lat, lon, routePts) {
+  if (!Array.isArray(routePts) || routePts.length === 0) return null;
+  if (routePts.length === 1) {
+    return Number(
+      pointToSegmentKm(lat, lon, routePts[0][0], routePts[0][1], routePts[0][0], routePts[0][1]).toFixed(2)
+    );
+  }
+  let minKm = Infinity;
+  // Step cleanly if route has hundreds of vertices
+  const step = routePts.length > 120 ? Math.ceil(routePts.length / 120) : 1;
+  for (let i = 0; i < routePts.length - 1; i += step) {
+    const a = routePts[i];
+    const b = routePts[Math.min(i + step, routePts.length - 1)];
+    const d = pointToSegmentKm(lat, lon, a[0], a[1], b[0], b[1]);
+    if (d < minKm) minKm = d;
+  }
+  return Number.isFinite(minKm) ? Number(minKm.toFixed(2)) : null;
+}
+
+/**
+ * Finds restaurants/cafes and optional hotels/stays closest to the highlighted route
+ * using Geoapify Places API v2 along sampled corridor points.
+ */
+async function findPlacesAlongRoute(routeCoordinates = [], fallbackPoints = []) {
+  if (!isPlacesConfigured()) {
+    return { routeRestaurants: [], routeHotels: [] };
+  }
+
+  const pts =
+    Array.isArray(routeCoordinates) && routeCoordinates.length >= 2
+      ? routeCoordinates
+      : fallbackPoints
+          .filter((p) => typeof p?.latitude === 'number' && typeof p?.longitude === 'number')
+          .map((p) => [p.latitude, p.longitude]);
+
+  if (pts.length < 2) {
+    return { routeRestaurants: [], routeHotels: [] };
+  }
+
+  // Sample 3 corridor points along the route (30%, 60%, 88% of path)
+  const ratios = [0.3, 0.6, 0.88];
+  const sampleCoords = ratios.map((r) => pts[Math.min(pts.length - 1, Math.floor((pts.length - 1) * r))]);
+
+  const foodPromises = sampleCoords.map(([lat, lon]) =>
+    searchNearbyPlaces(lat, lon, 'catering.restaurant,catering.cafe', 6000, 6)
+  );
+  const hotelPromises = sampleCoords.map(([lat, lon]) =>
+    searchNearbyPlaces(
+      lat,
+      lon,
+      'accommodation.hotel,accommodation.guest_house,accommodation.hostel',
+      6000,
+      5
+    )
+  );
+
+  const [foodGroups, hotelGroups] = await Promise.all([
+    Promise.allSettled(foodPromises),
+    Promise.allSettled(hotelPromises)
+  ]);
+
+  const dedupSort = (groups, mapper, maxCount) => {
+    const seen = new Set();
+    const items = [];
+    for (const res of groups) {
+      if (res.status !== 'fulfilled') continue;
+      for (const p of res.value) {
+        const key = (p.placeId || p.name).toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const distanceFromRouteKm = minDistanceToRouteKm(p.latitude, p.longitude, pts);
+        items.push({ ...mapper(p), distanceFromRouteKm });
+      }
+    }
+    return items
+      .sort((a, b) => (a.distanceFromRouteKm ?? 999) - (b.distanceFromRouteKm ?? 999))
+      .slice(0, maxCount);
+  };
+
+  const routeRestaurants = dedupSort(
+    foodGroups,
+    (r) => ({
+      name: r.name,
+      address: r.address,
+      cuisine: r.cuisine || 'Restaurant / Café',
+      latitude: r.latitude,
+      longitude: r.longitude,
+      placeId: r.placeId,
+      mapUrl: r.mapUrl
+    }),
+    10
+  );
+
+  const routeHotels = dedupSort(
+    hotelGroups,
+    (h) => ({
+      name: h.name,
+      address: h.address,
+      category: inferStayCategory(h.categories),
+      latitude: h.latitude,
+      longitude: h.longitude,
+      placeId: h.placeId,
+      mapUrl: h.mapUrl
+    }),
+    8
+  );
+
+  return { routeRestaurants, routeHotels };
+}
+
 module.exports = {
   getPlacesApiKey,
   isPlacesConfigured,
   searchPlaceByText,
   searchNearbyPlaces,
   fetchLiveDestinationData,
-  enhanceDbDestinationLive
+  enhanceDbDestinationLive,
+  fetchPlacePhoto,
+  minDistanceToRouteKm,
+  findPlacesAlongRoute
 };

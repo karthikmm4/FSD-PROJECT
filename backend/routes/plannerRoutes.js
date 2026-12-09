@@ -12,10 +12,19 @@ const plannerRules = [
     .trim()
     .notEmpty()
     .withMessage('Please enter a starting location.'),
-  body('destination')
-    .trim()
-    .notEmpty()
-    .withMessage('Please choose a Karnataka destination.'),
+  body('destinations')
+    .optional()
+    .isArray({ min: 1, max: 3 })
+    .withMessage('You can plan between 1 and 3 destinations per trip.'),
+  body('destination').custom((val, { req }) => {
+    const hasArr =
+      Array.isArray(req.body.destinations) &&
+      req.body.destinations.some((d) => String(d || '').trim().length > 0);
+    if (!hasArr && !String(val || '').trim()) {
+      throw new Error('Please enter at least one destination.');
+    }
+    return true;
+  }),
   body('numberOfDays')
     .isInt({ min: 1, max: 7 })
     .withMessage('Days must be between 1 and 7.'),

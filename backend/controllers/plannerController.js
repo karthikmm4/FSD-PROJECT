@@ -5,6 +5,7 @@ async function generatePlan(req, res, next) {
     const plan = await generateTripPlan({
       startingLocation: req.body.startingLocation,
       destination: req.body.destination,
+      destinations: Array.isArray(req.body.destinations) ? req.body.destinations : undefined,
       numberOfDays: Number(req.body.numberOfDays),
       numberOfTravellers: Number(req.body.numberOfTravellers),
       totalBudget: Number(req.body.totalBudget),
@@ -27,6 +28,7 @@ async function regeneratePlan(req, res, next) {
     const plan = await generateTripPlan({
       startingLocation: req.body.startingLocation,
       destination: req.body.destination,
+      destinations: Array.isArray(req.body.destinations) ? req.body.destinations : undefined,
       numberOfDays: Number(req.body.numberOfDays),
       numberOfTravellers: Number(req.body.numberOfTravellers),
       totalBudget: Number(req.body.totalBudget),

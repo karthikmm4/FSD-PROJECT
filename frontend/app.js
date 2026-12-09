@@ -33,7 +33,15 @@ const FILTERS=[['all','All'],['beach','Beaches'],['mountain','Mountains'],['wate
 const INTERESTS=['Nature and waterfalls','Adventure','Historical places','Beaches','Trekking','Wildlife','Food and culture','Photography','Relaxation'];
 const MODE={'Own car':[9,'Own car / self-drive'],'Taxi / cab':[16,'Taxi / cab'],'Bus':[2.2,'KSRTC / private bus'],'Train':[1.5,'Train + local transport'],'Bike / two-wheeler':[3,'Bike / two-wheeler']};
 const g=n=>D.find(d=>d.name.toLowerCase()===String(n||'').trim().toLowerCase());
-const bg=d=>{const h=hues[d?.region]||hues.Malnad;return `linear-gradient(180deg,transparent 40%,rgba(0,0,0,.35)),linear-gradient(135deg,${h[0]},${h[1]})`};
+const bg=d=>{
+ const h=hues[d?.region]||hues.Malnad;
+ const grad=`linear-gradient(135deg,${h[0]},${h[1]})`;
+ const img=d?.image;
+ if(img&&img!=='assets/mountains.jpg'){
+  return `linear-gradient(180deg,rgba(0,0,0,.05) 35%,rgba(0,0,0,.68)),url("${img.replace(/"/g,'')}") center/cover no-repeat,${grad}`;
+ }
+ return `linear-gradient(180deg,transparent 40%,rgba(0,0,0,.35)),${grad}`;
+};
 
 /* HTTP helper */
 function getToken(){
@@ -131,12 +139,14 @@ const Auth={
 };
 
 function normalizePlan(p,existingId=null){
- const destObj=g(p.destination);
+ const dests=Array.isArray(p.destinations)&&p.destinations.length?p.destinations:[p.destination];
+ const destObj=g(dests[0]||p.destination);
  return {
   id:existingId||p._id||null,
   form:{
    start:p.startingLocation,
-   dest:p.destination,
+   dest:dests[0]||p.destination,
+   destinations:dests,
    days:p.numberOfDays,
    travellers:p.numberOfTravellers,
    budget:p.totalBudget,
@@ -144,8 +154,10 @@ function normalizePlan(p,existingId=null){
    interests:p.interests||[]
   },
   dest:p.destination,
+  destinations:dests,
   destinationId:p.destinationId||destObj?._id,
-  destinationDetails:p.destinationDetails||(destObj?{name:destObj.name,region:destObj.region,localFood:destObj.dish,latitude:destObj.lat,longitude:destObj.lng}:null),
+  destinationDetails:p.destinationDetails||(destObj?{name:destObj.name,region:destObj.region,localFood:destObj.dish,latitude:destObj.lat,longitude:destObj.lng,image:destObj.image}:null),
+  destinationsDetails:p.destinationsDetails||[],
   start:p.startingLocation,
   startCoordinates:p.startCoordinates||null,
   dist:p.estimatedDistance,
@@ -153,7 +165,10 @@ function normalizePlan(p,existingId=null){
   destinationSource:p.destinationSource||'mongodb',
   placesEnrichedLive:Boolean(p.placesEnrichedLive),
   estimatedTravelDuration:p.estimatedTravelDuration||null,
+  travelTimeSummary:p.travelTimeSummary||null,
   routeCoordinates:Array.isArray(p.routeCoordinates)?p.routeCoordinates:[],
+  routeRestaurants:Array.isArray(p.routeRestaurants)?p.routeRestaurants:[],
+  routeHotels:Array.isArray(p.routeHotels)?p.routeHotels:[],
   stops:p.stops||[],
   days:p.itinerary||[],
   hiddenGems:p.hiddenGems||[],
@@ -196,11 +211,13 @@ const Destinations={
 
 const Planner={
  async generate(form,editingTripId=null){
+  const destList=Array.isArray(form.destinations)&&form.destinations.length?form.destinations:[form.dest];
   const data=await apiFetch('/planner/generate',{
    method:'POST',
    body:JSON.stringify({
     startingLocation:form.start,
-    destination:form.dest,
+    destination:destList[0],
+    destinations:destList,
     numberOfDays:form.days,
     numberOfTravellers:form.travellers,
     totalBudget:form.budget,
@@ -211,11 +228,13 @@ const Planner={
   return normalizePlan(data.plan,editingTripId);
  },
  async regenerate(form,travelStyle='',editingTripId=null){
+  const destList=Array.isArray(form.destinations)&&form.destinations.length?form.destinations:[form.dest];
   const data=await apiFetch('/planner/regenerate',{
    method:'POST',
    body:JSON.stringify({
     startingLocation:form.start,
-    destination:form.dest,
+    destination:destList[0],
+    destinations:destList,
     numberOfDays:form.days,
     numberOfTravellers:form.travellers,
     totalBudget:form.budget,
@@ -240,7 +259,8 @@ const Trips={
  async save(p){
   const payload={
    startingLocation:p.form.start,
-   destination:p.form.dest,
+   destination:p.dest||p.form.dest,
+   destinations:p.destinations||p.form.destinations||[p.form.dest],
    destinationId:p.destinationId,
    numberOfDays:p.form.days,
    numberOfTravellers:p.form.travellers,
@@ -257,6 +277,9 @@ const Trips={
    rooms:p.rooms,
    nightlyRate:p.nightly,
    routeCoordinates:Array.isArray(p.routeCoordinates)?p.routeCoordinates:[],
+   routeRestaurants:Array.isArray(p.routeRestaurants)?p.routeRestaurants:[],
+   routeHotels:Array.isArray(p.routeHotels)?p.routeHotels:[],
+   travelTimeSummary:p.travelTimeSummary||null,
    estimatedTravelDuration:p.estimatedTravelDuration||null,
    distanceSource:p.distanceSource||'haversine_estimate',
    destinationSource:p.destinationSource||'mongodb'
@@ -281,10 +304,13 @@ const Trips={
 
 /* Views */
 const V={};
-function plannerForm(pre={}){const f={start:'Bengaluru',dest:'',days:3,travellers:2,budget:20000,mode:'Own car',interests:[],...pre};
+function plannerForm(pre={}){
+ const destList=Array.isArray(pre.destinations)&&pre.destinations.length?pre.destinations.slice(0,3):[pre.dest||''];
+ const f={start:'Bengaluru',days:3,travellers:2,budget:20000,mode:'Own car',interests:[],...pre};
+ const destRows=destList.map((val,idx)=>`<div class="dest-row"><input class="dest-in" list="dl" value="${val}" placeholder="${idx===0?'e.g. Coorg, Ooty, Nandi Hills':'Extra destination '+(idx+1)}" ${idx===0?'required':''}>${idx>0?'<button type="button" class="rm-dest" aria-label="Remove destination">×</button>':''}</div>`).join('');
  return `<form class="planner" id="pf" novalidate><div class="grid g3">
  <div><label>Starting location</label><input name="start" list="dl" value="${f.start}" required></div>
- <div><label>Destination</label><input name="dest" list="dl" value="${f.dest}" placeholder="e.g. Coorg, Ooty, Nandi Hills" required></div>
+ <div><label>Destinations (up to 3)</label><div class="dest-wrap" id="dest-rows">${destRows}</div><button type="button" class="btn sm ghost" id="add-dest" style="margin-top:6px;color:var(--e);${destList.length>=3?'display:none':''}">+ Add destination</button></div>
  <div><label>Days (1–7)</label><input name="days" type="number" min="1" max="7" value="${f.days}"></div>
  <div><label>Travellers</label><input name="travellers" type="number" min="1" max="20" value="${f.travellers}"></div>
  <div><label>Total budget (₹)</label><input name="budget" type="number" min="1000" step="500" value="${f.budget}"></div>
@@ -297,20 +323,47 @@ function bindPlanner(){
  const form=$('#pf');
  if(!form)return;
  form.querySelector('#ints').onclick=e=>e.target.classList.contains('chip')&&e.target.classList.toggle('on');
+ const rows=$('#dest-rows'),addBtn=$('#add-dest');
+ const syncAddBtn=()=>{if(addBtn)addBtn.style.display=rows.querySelectorAll('.dest-row').length>=3?'none':'inline-block'};
+ if(addBtn&&rows){
+  addBtn.onclick=()=>{
+   const count=rows.querySelectorAll('.dest-row').length;
+   if(count>=3)return;
+   const div=document.createElement('div');
+   div.className='dest-row';
+   div.innerHTML=`<input class="dest-in" list="dl" placeholder="Extra destination ${count+1}"><button type="button" class="rm-dest" aria-label="Remove destination">×</button>`;
+   rows.appendChild(div);
+   syncAddBtn();
+  };
+  rows.onclick=e=>{
+   if(!e.target.classList.contains('rm-dest'))return;
+   e.target.closest('.dest-row')?.remove();
+   syncAddBtn();
+  };
+ }
  form.onsubmit=async e=>{
   e.preventDefault();
   const v=Object.fromEntries(new FormData(form));
   const err=m=>($('#perr').textContent=m);
   err('');
   if(!v.start.trim())return err('Please enter a starting location.');
-  if(!v.dest.trim())return err('Please enter a destination (e.g. Coorg, Hampi, or any city/place).');
+  const rawDests=[...form.querySelectorAll('.dest-in')].map(i=>i.value.trim()).filter(Boolean);
+  const destinations=[];const seen=new Set();
+  for(const item of rawDests){
+   const canonical=g(item)?.name||item;
+   const key=canonical.toLowerCase();
+   if(!seen.has(key)){seen.add(key);destinations.push(canonical)}
+  }
+  if(!destinations.length)return err('Please enter at least one destination (e.g. Coorg, Hampi, or any city/place).');
+  if(destinations.length>3)return err('You can plan up to 3 destinations per trip.');
   const days=+v.days,tr=+v.travellers,bu=+v.budget;
   if(!(days>=1&&days<=7))return err('Days must be between 1 and 7.');
   if(!(tr>=1&&tr<=20))return err('Enter between 1 and 20 travellers.');
   if(!(bu>=1000))return err('Enter a budget of at least ₹1,000.');
   const f={
    start:v.start.trim(),
-   dest:g(v.dest)?.name||v.dest.trim(),
+   dest:destinations[0],
+   destinations,
    days,
    travellers:tr,
    budget:bu,
@@ -412,11 +465,11 @@ const Maps={
  },
  externalUrl(p){
   const startRef=p.startCoordinates?{lat:p.startCoordinates.latitude,lng:p.startCoordinates.longitude}:(g(p.start)||{lat:12.97,lng:77.59});
-  const d=g(p.dest)||p.destinationDetails;
-  const destLat=d?.lat??d?.latitude??startRef.lat;
-  const destLng=d?.lng??d?.longitude??startRef.lng;
-  const engine=(p.form?.mode==='Bus'||p.form?.mode==='Train')?'fossgis_osrm_car':'fossgis_osrm_car';
-  return `https://www.openstreetmap.org/directions?engine=${engine}&route=${startRef.lat},${startRef.lng};${destLat},${destLng}`;
+  const dList=(p.destinationsDetails&&p.destinationsDetails.length?p.destinationsDetails:[g(p.destinations?.[0]||p.dest)||p.destinationDetails]).filter(Boolean);
+  const lastD=dList[dList.length-1];
+  const destLat=lastD?.lat??lastD?.latitude??startRef.lat;
+  const destLng=lastD?.lng??lastD?.longitude??startRef.lng;
+  return `https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${startRef.lat},${startRef.lng};${destLat},${destLng}`;
  },
  async render(p){
   const wrap=$('#mapbox-wrap');
@@ -440,7 +493,7 @@ const Maps={
   }
 
   const startRef=p.startCoordinates?{lat:p.startCoordinates.latitude,lng:p.startCoordinates.longitude}:(g(p.start)||{lat:12.97,lng:77.59});
-  const pts=[{n:p.start,kind:'start',...startRef},...p.stops,...mkExtras(p)].filter(x=>typeof x.lat==='number'&&typeof x.lng==='number');
+  const pts=[{n:p.start,kind:'start',...startRef},...p.stops].filter(x=>typeof x.lat==='number'&&typeof x.lng==='number');
   const col={start:'#202722',attraction:'#237A57',gem:'#C6A15B',food:'#c0392b',hotel:'#2c5fa8',hangout:'#8e44ad'};
   const destCenter=[pts[1]?.lat||startRef.lat,pts[1]?.lng||startRef.lng];
 
@@ -458,6 +511,16 @@ const Maps={
   L.tileLayer(tileUrl,{attribution,maxZoom:19}).addTo(map);
 
   const boundsPts=[];
+  if(Array.isArray(p.routeCoordinates)&&p.routeCoordinates.length>=2){
+   const line=L.polyline(p.routeCoordinates,{color:'#237A57',weight:5,opacity:0.9}).addTo(map);
+   map.fitBounds(line.getBounds(),{padding:[24,24]});
+  }else{
+   const routeStops=pts.filter(x=>x.kind==='start'||x.kind==='attraction'||x.kind==='gem').map(s=>[s.lat,s.lng]);
+   if(routeStops.length>=2){
+    L.polyline(routeStops,{color:'#237A57',weight:3,opacity:0.8,dashArray:'7 6'}).addTo(map);
+   }
+  }
+
   pts.forEach(x=>{
    const pos=[x.lat,x.lng];
    boundsPts.push(pos);
@@ -476,24 +539,47 @@ const Maps={
    marker.bindPopup(`<div style="font-family:Inter,sans-serif;max-width:230px;color:#202722"><b>${x.n}</b>${badge}<br><small>${meta}</small>${permit}</div>`);
   });
 
-  if(Array.isArray(p.routeCoordinates)&&p.routeCoordinates.length>=2){
-   const line=L.polyline(p.routeCoordinates,{color:'#237A57',weight:5,opacity:0.9}).addTo(map);
-   map.fitBounds(line.getBounds(),{padding:[24,24]});
-  }else{
-   const routeStops=pts.filter(x=>x.kind==='start'||x.kind==='attraction'||x.kind==='gem').map(s=>[s.lat,s.lng]);
-   if(routeStops.length>=2){
-    L.polyline(routeStops,{color:'#237A57',weight:3,opacity:0.8,dashArray:'7 6'}).addTo(map);
-   }
-   if(boundsPts.length){
-    map.fitBounds(boundsPts,{padding:[24,24]});
-   }
+  // Route-adjacent Restaurants/Cafes (highlighted on route) & Optional Hotels layer
+  const routeFoods=(p.routeRestaurants&&p.routeRestaurants.length)?p.routeRestaurants:(p.foodSuggestions||[]).filter(f=>typeof f.latitude==='number'&&typeof f.longitude==='number');
+  const routeHotels=(p.routeHotels&&p.routeHotels.length)?p.routeHotels:(p.staySuggestions||[]).filter(h=>typeof h.latitude==='number'&&typeof h.longitude==='number');
+
+  const foodLayer=L.layerGroup();
+  routeFoods.forEach(r=>{
+   if(typeof r.latitude!=='number'||typeof r.longitude!=='number')return;
+   const distTxt=typeof r.distanceFromRouteKm==='number'?`<b>~${r.distanceFromRouteKm} km from route</b><br>`:'';
+   const link=r.mapUrl?`<br><a href="${r.mapUrl}" target="_blank" rel="noopener">Open in Map ↗</a>`:'';
+   L.circleMarker([r.latitude,r.longitude],{radius:7,fillColor:'#c0392b',color:'#fff',weight:2,fillOpacity:0.95})
+    .bindPopup(`<div style="font-family:Inter,sans-serif;max-width:230px;color:#202722"><b>🍽 ${r.name}</b><br><small>${distTxt}${r.cuisine||''}${r.address?'<br>'+r.address:''}</small>${link}</div>`)
+    .addTo(foodLayer);
+  });
+
+  const hotelLayer=L.layerGroup();
+  routeHotels.forEach(h=>{
+   if(typeof h.latitude!=='number'||typeof h.longitude!=='number')return;
+   const distTxt=typeof h.distanceFromRouteKm==='number'?`<b>~${h.distanceFromRouteKm} km from route</b><br>`:'';
+   const link=h.mapUrl?`<br><a href="${h.mapUrl}" target="_blank" rel="noopener">Open in Map ↗</a>`:'';
+   L.circleMarker([h.latitude,h.longitude],{radius:7,fillColor:'#2c5fa8',color:'#fff',weight:2,fillOpacity:0.95})
+    .bindPopup(`<div style="font-family:Inter,sans-serif;max-width:230px;color:#202722"><b>🏨 ${h.name}</b> (${h.category||'Stay'})<br><small>${distTxt}${h.address||''}</small>${link}</div>`)
+    .addTo(hotelLayer);
+  });
+
+  const togFood=$('#tog-food'),togHotel=$('#tog-hotel');
+  if(!togFood||togFood.checked)foodLayer.addTo(map);
+  if(togHotel&&togHotel.checked)hotelLayer.addTo(map);
+
+  if(togFood)togFood.onchange=()=>togFood.checked?foodLayer.addTo(map):map.removeLayer(foodLayer);
+  if(togHotel)togHotel.onchange=()=>togHotel.checked?hotelLayer.addTo(map):map.removeLayer(hotelLayer);
+
+  if(!(Array.isArray(p.routeCoordinates)&&p.routeCoordinates.length>=2)&&boundsPts.length){
+   map.fitBounds(boundsPts,{padding:[24,24]});
   }
   setTimeout(()=>map.invalidateSize(),120);
  }
 };
 
 V.plan_result=p=>{
- const d=g(p.dest)||{name:p.dest,region:p.destinationDetails?.region||'Malnad',dish:p.destinationDetails?.localFood||'local cuisine',gems:[]};
+ const primaryName=p.destinations?.[0]||p.dest;
+ const d=g(primaryName)||p.destinationDetails||{name:primaryName,region:'Malnad',dish:'local cuisine',gems:[],image:'assets/mountains.jpg'};
  const f=p.form;
  const dish=d.dish||p.destinationDetails?.localFood||'local cuisine';
  const gemList=(p.hiddenGems&&p.hiddenGems.length?p.hiddenGems:(d.gemDetails||d.gems.map(x=>({name:x}))));
@@ -505,22 +591,28 @@ V.plan_result=p=>{
   :{Budget:[{name:'Backpacker hostel (sample)',amenities:'Wi-Fi, shared bath',estimatedNightlyRate:900,isVerified:false},{name:'Homestay (sample)',amenities:'Meals, garden',estimatedNightlyRate:1500,isVerified:false}],Standard:[{name:'Mid-range hotel (sample)',amenities:'AC, breakfast, parking',estimatedNightlyRate:2400,isVerified:false},{name:'Family homestay (sample)',amenities:'Home food, views',estimatedNightlyRate:2000,isVerified:false}],Premium:[{name:'Premium resort (sample)',amenities:'Pool, spa, restaurant',estimatedNightlyRate:6500,isVerified:false},{name:'Boutique estate stay (sample)',amenities:'Guided walks, meals',estimatedNightlyRate:5500,isVerified:false}]}[p.tier];
  const hasRealFood=eat.some(e=>e.isVerified);
  const hasRealStay=hot.some(h=>h.isVerified);
+ const tts=p.travelTimeSummary;
+ const routeFoodCount=(p.routeRestaurants||[]).length;
+ const routeHotelCount=(p.routeHotels||[]).length;
 
- return `<div class="wrap"><span class="badge">${p.tier.toUpperCase()} PLAN</span>${p.destinationSource==='geoapify_places_live'?' <span class="badge" style="background:var(--e);color:#fff">LIVE PLACES</span>':''}<h2>Your trip to ${p.dest}</h2>
- <div class="stats">${[['From',p.start],['Days',f.days],['Travellers',f.travellers],['Est. distance','~'+Math.round(p.dist)+' km'+(p.estimatedTravelDuration?` (${p.estimatedTravelDuration})`:'')],['Transport',MODE[f.mode]?.[1]||f.mode],['Est. total',INR(p.total)]].map(([a,b])=>`<div class="stat"><span class="tag">${a}</span><b>${b}</b></div>`).join('')}</div>
+ return `<div class="wrap"><span class="badge">${p.tier.toUpperCase()} PLAN</span>${p.destinationSource==='geoapify_places_live'||p.destinationSource==='hybrid'?' <span class="badge" style="background:var(--e);color:#fff">LIVE PLACES</span>':''}<h2>Your trip to ${p.dest}</h2>
+ <div class="stats">${[['From',p.start],['Days',f.days],['Travellers',f.travellers],['Est. distance','~'+Math.round(p.dist)+' km'],['Travel time (one-way)',tts?.oneWayTravelText||p.estimatedTravelDuration||'—'],['Est. total',INR(p.total)]].map(([a,b])=>`<div class="stat"><span class="tag">${a}</span><b>${b}</b></div>`).join('')}</div>
+ ${tts?`<div class="time-panel"><div><b>🕒 Travel Time Breakdown</b></div><div>One-way travel: <b>~${tts.oneWayTravelText}</b> (~${tts.oneWayDistanceKm} km)</div><div>Round-trip travel: <b>~${tts.roundTripTravelText}</b> (~${tts.totalRoundTripDistanceKm} km)</div><div>Sightseeing: <b>~${tts.totalSightseeingHours} hr</b> (${p.stops.length} stops)</div></div>`:''}
+ ${tts?.feasibilityWarning?`<div class="warn-box"><b>⚠️ Tight Schedule / Feasibility Warning:</b> ${tts.feasibilityWarning}</div>`:''}
  <div class="note">${p.distanceSource&&p.distanceSource.startsWith('geoapify')?'Road route and travel duration powered by Geoapify Routing API. Fares and room rates are estimates.':'All costs and distances are sample estimates, not live data. Verify before booking.'}</div>
  <div class="tabs"><button class="btn sm" id="sv">${p.id?'Update saved trip':'Save this trip'}</button><a class="btn sm ghost" href="#budget" style="color:var(--e)">Budget breakdown</a></div>
- <div class="two"><div><h3>Day-wise itinerary</h3>${p.days.map(x=>`<div class="day"><h3>Day ${x.day}</h3>${x.slots.map(s=>`<div class="slot"><b>${s.t}</b><div>${s.n} ${s.kind==='gem'?'<span class="badge">Hidden Gem</span>':''}<div class="tag">~${s.km} km · ~${Math.round(s.km*2.2)} min · stay ${s.dur}</div></div></div>`).join('')}<p class="tag">🍽 ${x.food}</p></div>`).join('')}</div>
- <div><h3>Route map</h3><div id="mapbox-wrap"><div class="mapbox"><div id="lmap"></div><div class="mapfoot"><span>● Attraction · ★ Hidden Gem · ■ Start${p.estimatedTravelDuration?' · '+p.estimatedTravelDuration:''}</span><a class="btn sm ghost" style="color:var(--e)" href="${Maps.externalUrl(p)}" target="_blank" rel="noopener">Open Route Map ↗</a></div></div></div></div></div>
- <h3>Hidden gems near ${d.name}</h3><div class="grid g4">${gemList.map(x=>{
+ <div class="two"><div><h3>Day-wise itinerary</h3>${p.days.map(x=>`<div class="day"><h3>Day ${x.day}</h3>${x.slots.map(s=>`<div class="slot"><b>${s.t}</b><div>${s.n} ${s.destName&&p.destinations?.length>1?`<span class="tag">(${s.destName})</span>`:''} ${s.kind==='gem'?'<span class="badge">Hidden Gem</span>':''}<div class="tag">~${s.km} km · ~${Math.round(s.km*2.2)} min · stay ${s.dur}</div></div></div>`).join('')}<p class="tag">🍽 ${x.food}</p></div>`).join('')}</div>
+ <div><h3>Route map</h3><div id="mapbox-wrap"><div class="mapbox"><div id="lmap"></div><div class="mapfoot"><div class="map-toggles"><label><input type="checkbox" id="tog-food" checked> 🍽 Restaurants/Cafés along route (${routeFoodCount})</label><label><input type="checkbox" id="tog-hotel"> 🏨 Hotels along route (${routeHotelCount}, optional)</label></div><a class="btn sm ghost" style="color:var(--e)" href="${Maps.externalUrl(p)}" target="_blank" rel="noopener">Open Route Map ↗</a></div></div></div></div></div>
+ <h3>Hidden gems near ${p.dest}</h3><div class="grid g4">${gemList.map(x=>{
+  const gemDest=g(x.destinationName)||d;
   const gemName=typeof x==='string'?x:x.name;
-  const gemDesc=x.description||`Less-visited spot near ${d.name}. Check access rules and respect restricted areas.`;
+  const gemDesc=x.description||`Less-visited spot near ${gemDest.name}. Check access rules and respect restricted areas.`;
   const coords=(typeof x.latitude==='number'&&typeof x.longitude==='number')?`<div class="tag">Coords (approx): ${x.latitude}, ${x.longitude}</div>`:'';
   const permit=x.requiresPermission?`<div class="note" style="margin:6px 0 0"><b>Permission / guide:</b> ${x.accessNote||'Prior permission or local guide required.'}</div>`:'';
-  return `<div class="card" style="border-color:var(--gold)"><div class="img" style="height:90px;background:${bg(d)}"><span class="badge">Hidden Gem</span></div><div class="b"><b>${gemName}</b><p class="tag">${gemDesc}</p>${coords}${permit}</div></div>`;
+  return `<div class="card" style="border-color:var(--gold)"><div class="img" style="height:90px;background:${bg(gemDest)}"><span class="badge">${x.destinationName||'Hidden Gem'}</span></div><div class="b"><b>${gemName}</b><p class="tag">${gemDesc}</p>${coords}${permit}</div></div>`;
  }).join('')}</div>
- <h3 style="margin-top:30px">Restaurants and food ${hasRealFood?'(Geoapify Places)':'(estimates)'}</h3><div class="grid g4">${eat.map(e=>`<div class="card"><div class="b"><b>${e.name}</b><p class="tag">${e.address||e.cuisine} · ${e.priceRange||''}<br>Signature: ${dish}<br>${e.ratingNote||'Rating: not verified'}</p>${(e.mapUrl||e.googleMapsUrl)?`<a class="btn sm ghost" style="color:var(--e)" href="${e.mapUrl||e.googleMapsUrl}" target="_blank" rel="noopener">View on Map ↗</a>`:''}</div></div>`).join('')}</div>
- <h3 style="margin-top:30px">Stays for the ${p.tier} range ${hasRealStay?'(Geoapify Places)':'(estimates)'}</h3><div class="grid g4">${hot.map(h=>`<div class="card"><div class="img" style="height:90px;background:${bg(d)}"></div><div class="b"><b>${h.name}</b><p class="tag">~${INR(h.estimatedNightlyRate)}/night (est.) · ${h.address||h.amenities||''}<br>${h.ratingNote||'Rating: not verified'}</p>${(h.mapUrl||h.googleMapsUrl)?`<a class="btn sm ghost" style="color:var(--e)" href="${h.mapUrl||h.googleMapsUrl}" target="_blank" rel="noopener">View on Map ↗</a>`:''}</div></div>`).join('')}</div>
+ <h3 style="margin-top:30px">Restaurants & cafés closest to route ${hasRealFood?'(Geoapify Places)':'(estimates)'}</h3><div class="grid g4">${eat.map(e=>`<div class="card"><div class="b"><b>${e.name}</b><p class="tag">${e.address||e.cuisine} ${typeof e.distanceFromRouteKm==='number'?`· <b>${e.distanceFromRouteKm} km off route</b>`:''}<br>Signature: ${dish}<br>${e.ratingNote||'Rating: not verified'}</p>${(e.mapUrl||e.googleMapsUrl)?`<a class="btn sm ghost" style="color:var(--e)" href="${e.mapUrl||e.googleMapsUrl}" target="_blank" rel="noopener">View on Map ↗</a>`:''}</div></div>`).join('')}</div>
+ <h3 style="margin-top:30px">Hotels & stays along route / destination (${p.tier}) ${hasRealStay?'(Geoapify Places)':'(estimates)'}</h3><div class="grid g4">${hot.map(h=>`<div class="card"><div class="img" style="height:90px;background:${bg(d)}"></div><div class="b"><b>${h.name}</b><p class="tag">~${INR(h.estimatedNightlyRate)}/night (est.) ${typeof h.distanceFromRouteKm==='number'?`· <b>${h.distanceFromRouteKm} km off route</b>`:''}<br>${h.address||h.amenities||''}<br>${h.ratingNote||'Rating: not verified'}</p>${(h.mapUrl||h.googleMapsUrl)?`<a class="btn sm ghost" style="color:var(--e)" href="${h.mapUrl||h.googleMapsUrl}" target="_blank" rel="noopener">View on Map ↗</a>`:''}</div></div>`).join('')}</div>
  <h3 style="margin-top:30px">Responsible travel</h3><div class="note">${p.responsibleTravel||'Carry your waste back, avoid plastics, stay on marked trails, honour temple and village customs, and never enter forest or restricted zones without permission.'}</div></div>`;
 };
 
@@ -543,7 +635,7 @@ async function renderTrips(){
  try{
   const T=await Trips.all();
   window.__savedTrips=T;
-  box.innerHTML=T.length?`<div class="grid g4">${T.map(t=>`<div class="card"><div class="img" style="background:${bg(g(t.dest))}">${t.dest}</div><div class="b"><b>${t.form.days} days · ${t.form.travellers} travellers</b><p class="tag">From ${t.start} · est. ${INR(t.total)}<br>Saved ${new Date(t.created).toLocaleDateString('en-IN')}</p><div class="tabs"><button class="btn sm" data-open="${t.id}">Open</button><button class="btn sm ghost" style="color:var(--e)" data-edit="${t.id}">Edit</button><button class="btn sm ghost" style="color:#c0392b" data-del="${t.id}">Delete</button></div></div></div>`).join('')}</div>`:`<div class="empty"><h3>No saved trips yet</h3><p>Generate a plan and press “Save this trip”.</p><a class="btn" href="#plan">Plan a trip</a></div>`;
+  box.innerHTML=T.length?`<div class="grid g4">${T.map(t=>{const td=g(t.destinations?.[0]||t.dest)||t.destinationDetails;return `<div class="card"><div class="img" style="background:${bg(td)}">${t.dest}</div><div class="b"><b>${t.form.days} days · ${t.form.travellers} travellers</b><p class="tag">From ${t.start} · est. ${INR(t.total)}<br>Saved ${new Date(t.created).toLocaleDateString('en-IN')}</p><div class="tabs"><button class="btn sm" data-open="${t.id}">Open</button><button class="btn sm ghost" style="color:var(--e)" data-edit="${t.id}">Edit</button><button class="btn sm ghost" style="color:#c0392b" data-del="${t.id}">Delete</button></div></div></div>`}).join('')}</div>`:`<div class="empty"><h3>No saved trips yet</h3><p>Generate a plan and press “Save this trip”.</p><a class="btn" href="#plan">Plan a trip</a></div>`;
  }catch(err){
   box.innerHTML=`<div class="empty"><h3>Could not load saved trips</h3><p>${err.message}</p></div>`;
  }

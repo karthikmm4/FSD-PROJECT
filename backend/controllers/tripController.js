@@ -7,6 +7,7 @@ async function createTrip(req, res, next) {
     const {
       startingLocation,
       destination,
+      destinations,
       numberOfDays,
       numberOfTravellers,
       totalBudget,
@@ -14,6 +15,11 @@ async function createTrip(req, res, next) {
       interests = [],
       travelStyle = ''
     } = req.body;
+
+    const normalizedDestinations =
+      Array.isArray(destinations) && destinations.length
+        ? destinations.map((d) => String(d).trim()).filter(Boolean).slice(0, 3)
+        : [String(destination || '').trim()].filter(Boolean);
 
     // Generate or normalize trip plan server-side so stored itinerary & budget are always consistent
     const hasPrebuilt =
@@ -27,7 +33,8 @@ async function createTrip(req, res, next) {
       tripData = {
         userId: req.user._id,
         startingLocation,
-        destination,
+        destination: destination || normalizedDestinations.join(' → '),
+        destinations: normalizedDestinations,
         destinationId: mongoose.Types.ObjectId.isValid(req.body.destinationId)
           ? req.body.destinationId
           : undefined,
@@ -46,6 +53,9 @@ async function createTrip(req, res, next) {
         rooms: Number(req.body.rooms) || 1,
         nightlyRate: Number(req.body.nightlyRate) || 0,
         routeCoordinates: Array.isArray(req.body.routeCoordinates) ? req.body.routeCoordinates : [],
+        routeRestaurants: Array.isArray(req.body.routeRestaurants) ? req.body.routeRestaurants : [],
+        routeHotels: Array.isArray(req.body.routeHotels) ? req.body.routeHotels : [],
+        travelTimeSummary: req.body.travelTimeSummary || null,
         estimatedTravelDuration: req.body.estimatedTravelDuration || null,
         distanceSource: req.body.distanceSource || 'haversine_estimate',
         destinationSource: req.body.destinationSource || 'mongodb'
@@ -54,6 +64,7 @@ async function createTrip(req, res, next) {
       const plan = await generateTripPlan({
         startingLocation,
         destination,
+        destinations: normalizedDestinations,
         numberOfDays: Number(numberOfDays),
         numberOfTravellers: Number(numberOfTravellers),
         totalBudget: Number(totalBudget),
@@ -66,6 +77,7 @@ async function createTrip(req, res, next) {
         userId: req.user._id,
         startingLocation: plan.startingLocation,
         destination: plan.destination,
+        destinations: plan.destinations,
         destinationId: plan.destinationId || undefined,
         numberOfDays: plan.numberOfDays,
         numberOfTravellers: plan.numberOfTravellers,
@@ -82,6 +94,9 @@ async function createTrip(req, res, next) {
         rooms: plan.rooms,
         nightlyRate: plan.nightlyRate,
         routeCoordinates: Array.isArray(plan.routeCoordinates) ? plan.routeCoordinates : [],
+        routeRestaurants: Array.isArray(plan.routeRestaurants) ? plan.routeRestaurants : [],
+        routeHotels: Array.isArray(plan.routeHotels) ? plan.routeHotels : [],
+        travelTimeSummary: plan.travelTimeSummary || null,
         estimatedTravelDuration: plan.estimatedTravelDuration || null,
         distanceSource: plan.distanceSource || 'haversine_estimate',
         destinationSource: plan.destinationSource || 'mongodb'
@@ -162,6 +177,11 @@ async function updateTrip(req, res, next) {
     const updatedInputs = {
       startingLocation: req.body.startingLocation ?? trip.startingLocation,
       destination: req.body.destination ?? trip.destination,
+      destinations: Array.isArray(req.body.destinations)
+        ? req.body.destinations
+        : trip.destinations && trip.destinations.length
+          ? trip.destinations
+          : [trip.destination],
       numberOfDays: Number(req.body.numberOfDays ?? trip.numberOfDays),
       numberOfTravellers: Number(req.body.numberOfTravellers ?? trip.numberOfTravellers),
       totalBudget: Number(req.body.totalBudget ?? trip.totalBudget),
@@ -174,6 +194,7 @@ async function updateTrip(req, res, next) {
 
     trip.startingLocation = plan.startingLocation;
     trip.destination = plan.destination;
+    trip.destinations = plan.destinations;
     trip.destinationId = plan.destinationId || undefined;
     trip.numberOfDays = plan.numberOfDays;
     trip.numberOfTravellers = plan.numberOfTravellers;
@@ -201,6 +222,13 @@ async function updateTrip(req, res, next) {
     trip.routeCoordinates = Array.isArray(req.body.routeCoordinates)
       ? req.body.routeCoordinates
       : plan.routeCoordinates || [];
+    trip.routeRestaurants = Array.isArray(req.body.routeRestaurants)
+      ? req.body.routeRestaurants
+      : plan.routeRestaurants || [];
+    trip.routeHotels = Array.isArray(req.body.routeHotels)
+      ? req.body.routeHotels
+      : plan.routeHotels || [];
+    trip.travelTimeSummary = req.body.travelTimeSummary || plan.travelTimeSummary || null;
     trip.estimatedTravelDuration =
       req.body.estimatedTravelDuration || plan.estimatedTravelDuration || null;
     trip.distanceSource = req.body.distanceSource || plan.distanceSource || 'haversine_estimate';

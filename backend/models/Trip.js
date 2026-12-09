@@ -18,6 +18,10 @@ const tripSchema = new mongoose.Schema(
       required: [true, 'Destination is required'],
       trim: true
     },
+    destinations: {
+      type: [String],
+      default: []
+    },
     destinationId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Destination'
@@ -88,6 +92,18 @@ const tripSchema = new mongoose.Schema(
     routeCoordinates: {
       type: [mongoose.Schema.Types.Mixed],
       default: []
+    },
+    routeRestaurants: {
+      type: [mongoose.Schema.Types.Mixed],
+      default: []
+    },
+    routeHotels: {
+      type: [mongoose.Schema.Types.Mixed],
+      default: []
+    },
+    travelTimeSummary: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null
     },
     estimatedTravelDuration: {
       type: String,
